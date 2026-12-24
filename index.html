@@ -3,14 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Dancing lights</title>
-    <meta name="description" content="Dancing lights: day 24 of Advent of AI Slop, December 2026." />
+    <title>Dancing lights: sandworms in a sandbox</title>
+    <meta name="description" content="A sandbox in the snow, Christmas lights, and miniature sandworms that dance to your voice or your music. Hum low for the old ones. Day 24 of Advent of AI Slop." />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Dancing lights" />
-    <meta property="og:description" content="Dancing lights: day 24 of Advent of AI Slop, December 2026." />
+    <meta property="og:title" content="Dancing lights: sandworms in a sandbox" />
+    <meta property="og:description" content="A sandbox in the snow, Christmas lights, and miniature sandworms that dance to your voice or your music. Hum low for the old ones. Day 24 of Advent of AI Slop." />
     <meta property="og:url" content="%VITE_SITE_URL%/" />
     <meta property="og:image" content="%VITE_SITE_URL%/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23b5733a'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%231a0f08'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffb347'/%3E%3C/svg%3E" />
     <script type="module" src="./src/badge.ts"></script>
     <script type="module" src="./src/main.ts"></script>
   </head>
@@ -18,5 +19,15 @@
     <!-- day: the day of December this was made for, 1 to 24. name: the title of that day. -->
     <advent-badge day="24" name="Dancing lights"></advent-badge>
     <main id="app"></main>
+    <section id="play" aria-label="Sound">
+      <p id="say" aria-live="polite">They sleep until they hear something.</p>
+      <div>
+        <button type="button" data-source="voice" aria-pressed="false">Sing to them</button>
+        <button type="button" data-source="score" aria-pressed="false">Play the carol</button>
+        <button type="button" data-source="file" aria-pressed="false">Your music</button>
+        <button type="button" data-source="tab" aria-pressed="false">Another tab</button>
+      </div>
+      <input id="file" type="file" accept="audio/*,video/*" hidden />
+    </section>
   </body>
 </html>

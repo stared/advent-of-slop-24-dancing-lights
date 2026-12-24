@@ -1,32 +1,51 @@
 # Dancing lights
 
-Day 24 of [Advent of AI Slop](https://advent-of-slop.quesma.com): one small web page a day, 1 to 24 December
-2026, built with any AI tool and published on your own GitHub Pages. One copy of this template per day.
+Day 24 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/24/), December 2026.
 
-1. **Use this template** (the green button above) to make your own copy. Owner: you. Visibility: public. Name: the
-   one shown behind the day's door, such as `advent-of-slop-01-living-fishtank`.
-2. Switch on publishing, as below.
-3. Tell your coding agent what you want to build, and give it the instructions shown next to the day's idea.
+**[Open it](https://stared.github.io/advent-of-slop-24-dancing-lights/)**, with sound.
 
-## Publishing
+A sandbox in the snow, Christmas lights, and fifteen miniature sandworms. They sleep until they hear something: your
+voice, the built-in carol, a file of yours, or another tab. Sound is measured in the browser and goes nowhere else.
 
-Every push to `main` publishes the page at `https://<you>.github.io/<repository>/`. GitHub needs it switched on
-once per repository:
+| What it hears | What happens |
+| --- | --- |
+| A note | Worms tuned near it come up; the longer the worm, the lower its notes. A higher note makes them stand taller |
+| A held note | The dunes slowly arrange into its Chladni figure |
+| "Aaa" or "ooo" | Mouths open or close |
+| Drums and claps | Leaps, jumping sand |
+| A steady beat | They sway together; without one, each to itself |
+| "Shhh" | Everyone goes under, and dust blows off the crests |
+| Silence | Now and then one turns over in its sleep, and snow settles on the sand |
 
-- **Settings > Pages > Source: GitHub Actions**
-- or, with the GitHub CLI: `gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow`
+The string in the air is frequency, low on the left. The string in the sand is time: loudness runs along it. Spice comes
+up where a worm has been, and glows amber, white gold, or blue for a whistle. Click the sand to plant a thumper. Drag to
+look around.
 
-If a "Publish" run failed before that, open it in the **Actions** tab and press **Re-run all jobs**.
+## How it works
 
-## More
+Two windowed Fourier transforms (Hann) run side by side: 85 ms to tell notes apart, 21 ms to tell when they begin. Pitch
+comes from autocorrelation, vowels from the balance around the first formant, tempo from the rhythm of onsets.
 
-Step by step, from no GitHub account at all: [how to start](https://advent-of-slop.quesma.com/start/).
+The sand is a 768 by 512 height field simulated on the graphics card. It is pushed, slides at its angle of repose, and
+keeps the tracks. All 48 bulbs light the scene, each with its own shadows on the dunes. Three.js and WebGL2.
 
-It is Vite and TypeScript with pnpm, and a workflow that publishes every push to `main`. What you build is yours
-to choose. Details for you and your agent: [AGENTS.md](AGENTS.md).
+## Sources
+
+- Photographs from [Poly Haven](https://polyhaven.com) (CC0): [Snowy Forest Path 01](https://polyhaven.com/a/snowy_forest_path_01),
+  [Rough Wood](https://polyhaven.com/a/rough_wood), [Snow 02](https://polyhaven.com/a/snow_02),
+  [Aerial Beach 01](https://polyhaven.com/a/aerial_beach_01).
+- Music: [Shchedryk](https://en.wikipedia.org/wiki/Shchedryk_(song)) by Mykola Leontovych (1916), arranged and
+  synthesised in the page.
+- Inspired by Denis Villeneuve's Dune films. Nothing from them is used.
+
+## How it was made
+
+Claude Opus 5.6 in Claude Code, from one short prompt. About 120 thousand tokens written, 180 thousand read, and
+3 million read again from cache. Checked in Chromium on a Mac with a synthetic voice, not yet with a real one, nor on a
+real phone.
 
 ```sh
 pnpm install
-pnpm dev      # http://localhost:5173/
+pnpm dev
 pnpm build
 ```
