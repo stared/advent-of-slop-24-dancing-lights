@@ -49,6 +49,7 @@ export class Sand {
   private readonly what: THREE.InstancedBufferAttribute;
   private mode: [number, number] = MODES[0]!;
   private tone = 0;
+  private shake = 0;
 
   constructor(private readonly gl: THREE.WebGLRenderer, top: THREE.Texture, bulbs: THREE.IUniform) {
     const smooth = gl.extensions.has('OES_texture_float_linear');
@@ -143,7 +144,8 @@ export class Sand {
     (u.uMode!.value as THREE.Vector2).set(...this.mode);
     u.uTone!.value = this.tone;
     u.uHeat!.value = ears.energy;
-    u.uShake!.value = ears.bass.glow;
+    this.shake += (ears.bass.glow * ears.loud - this.shake) * (1 - 2 ** (-dt / 0.35));
+    u.uShake!.value = this.shake;
     u.uTime!.value = time;
     u.uDt!.value = dt;
     u.uFirst!.value = 1;

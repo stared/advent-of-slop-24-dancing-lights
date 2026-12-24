@@ -332,11 +332,15 @@ const splash = (x: number, y: number, z: number, r: number, amount: number, vx: 
   }
 };
 
+let tremble = 0, warmth = 0; // these too swell and fade
 const fly = (dt: number): void => {
-  // Every blow makes the whole surface jump a little, hiss lifts dust off the crests.
-  for (let i = often(ears.bass.hit * 420 + ears.high.hit * 60); i > 0; i--) {
+  tremble += (ears.bass.glow * ears.loud - tremble) * ease(dt, 0.35);
+  warmth += (ears.energy * (0.5 + 0.5 * ears.loud) - warmth) * ease(dt, 0.9);
+
+  // Low sound keeps the surface trembling, hiss lifts dust off the crests.
+  for (let i = often(tremble * dt * 700); i > 0; i--) {
     const x = rand(LX / 2 - 0.1), z = rand(LZ / 2 - 0.1);
-    grain(x, dune(x, z) + 0.02, z, rand(0.15), (0.5 + 1.1 * Math.random()) * (0.4 + ears.bass.hit), rand(0.15), 0.006 + 0.009 * Math.random(), 0.8);
+    grain(x, dune(x, z) + 0.02, z, rand(0.12), (0.35 + 0.7 * Math.random()) * (0.4 + tremble), rand(0.12), 0.006 + 0.009 * Math.random(), 0.8);
   }
   const wind = ears.noisy * ears.loud;
   for (let i = often(wind * dt * 130); i > 0; i--) {
@@ -389,10 +393,10 @@ const shine = (): void => {
   // live on it.
   const whistle = ears.voiced * Math.min(1, Math.max(0, Math.log2((ears.pitch || 1) / 650) / 0.8));
   const c = new THREE.Color(1, 0.24, 0.03).lerp(new THREE.Color(1, 0.55, 0.18), ears.bright).lerp(new THREE.Color(0.07, 0.3, 1), whistle);
-  const s = 0.10 + 1.6 * ears.energy * (0.35 + 0.65 * ears.mid.glow) + 1.3 * ears.voiced * ears.loud;
+  const s = 0.10 + 2.2 * warmth;
   (shared.uSpice!.value as THREE.Vector3).set(c.r, c.g, c.b).multiplyScalar(s * 1.6);
-  shared.uSpark!.value = Math.min(1, ears.high.glow + ears.bright * ears.loud);
-  shared.uShake!.value = ears.bass.glow;
+  shared.uSpark!.value = Math.min(1, warmth * (0.4 + ears.bright));
+  shared.uShake!.value = tremble;
 
 };
 
@@ -594,7 +598,7 @@ const playFile = (f: File): Promise<void> => attempt(async () => { await sound.p
 const START: Record<string, () => void> = {
   voice: () => void attempt(async () => {
     const name = await sound.listen();
-    return `Hum low for the big ones, high for the small. Louder is taller. Shhh, and they go. (${name})`;
+    return `Hum low for the big ones, high for the small. Keep going: every note gives them a push. Shhh calms them. (${name})`;
   }),
   score: () => void attempt(async () => { await sound.playScore(); return 'Shchedryk, the Carol of the Bells, crossing the deep desert.'; }),
   file: () => file.click(),

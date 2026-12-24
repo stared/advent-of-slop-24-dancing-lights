@@ -2,19 +2,21 @@ import { BANDS, bandHz, ease, hzBand, type Ears } from './ears';
 import { dune, LX, LZ, type V3 } from './place';
 
 // Fourteen worms, each with an ear for its own part of the spectrum: the longer the worm, the lower the notes it hears.
-// They swim, and how loud their notes are is how much of them comes out of the sand, without steps: a light deep down,
-// a wake, a back, and then the whole body rolling through the dunes in arches. Low notes live on the left, high ones on
-// the right.
+// Sound does not say where a worm is. It pushes: each worm gathers momentum from its own notes, the heavier the slower,
+// and keeps it for a while when they are gone. The faster it swims, the higher it rides, until it goes over the dunes in
+// arches. What one sees is one body on one path: it comes up head first, and goes down tail last. Low notes live on the
+// left, high ones on the right.
 
 export const WORMS = 14;
 export const NODES = 64;
 const TRAIL = 360;
-const FELT = 40; // sixtieths of a second that a swell takes from head to tail
 
 const clamp = (x: number, a = 0, b = 1): number => Math.min(b, Math.max(a, x));
 const smooth = (x: number): number => x * x * (3 - 2 * x);
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 const turn = (from: number, to: number): number => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+const DEEP = 2.3; // where it rests, in radii
 
 type State = 'swim' | 'swallow';
 
@@ -24,7 +26,7 @@ export type Splash = (x: number, y: number, z: number, radius: number, strength:
 export class Worm {
   state: State = 'swim';
   now = 0; // how loud its own part of the spectrum is, at once: for its lights
-  level = 0; // the same as its body feels it, slower the heavier it is
+  level = 0; // momentum, 0..1: what the sound has given it so far, less what the sand has taken
   open = 0;
   shown = 0; // share of it above the sand
   stir = 0; // seconds it moves for no reason at all
@@ -32,14 +34,14 @@ export class Worm {
   y = -3;
   heading = Math.random() * 7;
   hunting = false;
-  private readonly trail = new Float32Array(TRAIL * 2); // where the head has been, seen from above
+  private readonly trail = new Float32Array(TRAIL * 3); // where the head has been
   private readonly gap: number;
   private ahead = 0;
-  private gone = 0; // how far it has swum
+  private roll = 0; // where in its up and down it is
+  private rise = 0; // vertical speed, per distance swum
   private speed = 0;
   private clock = 0;
   private most = 0.5;
-  private free_ = 1; // 0 while it stays below on purpose
   private readonly homeX: number;
   private readonly homeZ: number;
   up: number;
@@ -48,8 +50,6 @@ export class Worm {
   private phase = Math.random() * 6.28;
   private side = 0;
   readonly nodes = new Float32Array(NODES * 3);
-  private readonly felt = new Float32Array(FELT);
-  private feltClock = 0;
 
   constructor(readonly index: number, readonly r: number, readonly length: number, readonly band: number, public x: number, public z: number) {
     this.gap = (length * 1.05) / (TRAIL - 2);
@@ -67,13 +67,23 @@ export class Worm {
     const from = this.index * 2.4;
     for (let i = 0; i < TRAIL; i++) {
       const s = i * this.gap, a = from - s / round, d = round * (1 - (0.35 * s) / this.length);
-      this.trail[i * 2] = cx + Math.cos(a) * d;
-      this.trail[i * 2 + 1] = cz + Math.sin(a) * d;
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      this.trail.set([x, dune(x, z) - this.r * DEEP, z], i * 3);
     }
     this.x = this.trail[0]!;
-    this.z = this.trail[1]!;
+    this.y = this.trail[1]!;
+    this.z = this.trail[2]!;
     this.heading = from + Math.PI / 2;
     this.ahead = 0;
+  }
+
+  /** Its body straight down below its head, as it is after it has reared up and sunk back. */
+  private hang(): void {
+    this.y = dune(this.x, this.z) - this.r * DEEP;
+    for (let i = 0; i < TRAIL; i++) this.trail.set([this.x, this.y - i * this.gap, this.z], i * 3);
+    this.ahead = 0;
+    this.rise = 0;
+    this.roll = 0;
   }
 
   private free(x: number, z: number, margin: number): boolean {
@@ -96,18 +106,20 @@ export class Worm {
     // One clear voice: the nearer to its note, the taller; overtones count for little. So a glide runs along them as a wave.
     const near = ears.pitch > 0 ? Math.exp(-(((hzBand(ears.pitch) - this.band) / 5.5) ** 2)) : 0;
     own = mix(own, Math.max(near, 0.3 * own), ears.voiced);
-    own *= ears.loud ** 1.15 * (1 - ears.hush);
-    this.now = mix(this.now, own, ease(dt, own > this.now ? 0.012 : 0.07));
-    // Turning over in its sleep: a slow small swell, and gone.
-    const sleepy = this.stir > 0 ? 0.24 * Math.sin((Math.PI * this.stir) / STIR) ** 2 : 0;
-    const felt = Math.max(own, sleepy);
-    this.level += (felt - this.level) * ease(dt, felt > this.level ? 0.04 + this.r * 0.35 : 0.16 + this.r * 0.8);
+    own *= ears.loud ** 1.15;
+    // Its lights weigh nothing: they answer at once.
+    this.now += (own * (1 - ears.hush) - this.now) * ease(dt, own > this.now ? 0.05 : 0.3);
 
-    if (this.hunting && thumper && this.state === 'swim') {
-      const d = Math.hypot(thumper.x - this.x, thumper.z - this.z);
-      if (d < 0.3 + this.speed * 0.05 && this.free_ < 0.06) { this.x = thumper.x; this.z = thumper.z; this.plant(camera); }
-      this.free_ += ((d < 1.8 ? 0 : 1) - this.free_) * ease(dt, 0.12);
-    } else if (this.state === 'swim') this.free_ += (1 - this.free_) * ease(dt, 0.8);
+    // Its body does. A single note is a nudge; a song is a current. Turning over in its sleep is a small push from within.
+    const push = Math.max(own * (1 - ears.hush), this.stir > 0 ? 0.3 * Math.sin((Math.PI * this.stir) / STIR) ** 2 : 0);
+    const gather = 1.3 + 6 * this.r, keep = (3.2 + 11 * this.r) * (1 - 0.6 * ears.hush);
+    this.level = clamp(this.level + dt * ((push * (1 - this.level)) / gather - ((1 - push) * this.level) / keep));
+
+    if (this.hunting && thumper && this.state === 'swim' && this.shown === 0 && this.y < dune(this.x, this.z) - this.r * 1.6 &&
+      Math.hypot(thumper.x - this.x, thumper.z - this.z) < 0.25 + this.speed * 0.05) {
+      this.x = thumper.x; this.z = thumper.z;
+      this.plant(camera);
+    }
 
     if (this.state === 'swallow') this.rear(dt, thumper);
     if (this.state === 'swallow') this.stand();
@@ -140,7 +152,7 @@ export class Worm {
     this.phase += dt;
     this.side = 0.12 * Math.sin(this.phase * 2);
     this.speed = Math.abs(this.upSpeed);
-    if (this.clock > 2.4 && this.up < -r * 2) { this.hunting = false; this.free_ = 0; this.speed = 0; this.curl(); this.state = 'swim'; }
+    if (this.clock > 2.4 && this.up < -r * 2) { this.hunting = false; this.speed = 0; this.hang(); this.state = 'swim'; }
   }
 
   private stand(): void {
@@ -174,10 +186,11 @@ export class Worm {
 
   private swim(dt: number, ears: Ears, flock: Worm[], thumper: Thumper | null): void {
     const { r, length } = this;
-    // The louder, the faster; a blow pushes.
-    let want = 2.3 * clamp(this.level * 1.2) ** 0.8 * (0.45 + 1.3 * r) * (0.85 + 0.6 * ears.bass.glow);
-    if (this.hunting) want = 1.5 + r * 2;
-    this.speed += (want - this.speed) * ease(dt, 0.15 + r * 0.5);
+    let want = 2.5 * this.level * (0.5 + 1.3 * r);
+    // Whoever is still out glides on until all of it is under.
+    if (this.shown > 0) want = Math.max(want, 0.35 + 1.1 * r);
+    if (this.hunting) want = Math.max(want, 1.4 + r * 1.6);
+    this.speed += (want - this.speed) * ease(dt, 0.4 + r * 1.2);
 
     this.phase += (this.speed * dt * 0.8) / (0.3 + r * 2);
     let bend = 0.8 * Math.sin(this.phase * 0.7) + 0.4 * Math.sin(this.phase * 1.7 + this.index);
@@ -204,66 +217,58 @@ export class Worm {
     this.x = clamp(ox + Math.cos(this.heading) * step, -LX / 2 + r + 0.08, LX / 2 - r - 0.08);
     this.z = clamp(oz + Math.sin(this.heading) * step, -LZ / 2 + r + 0.08, LZ / 2 - r - 0.08);
     const real = Math.hypot(this.x - ox, this.z - oz);
-    this.gone += real;
-    this.ahead += real;
+
+    // Up and down come from swimming too: slow, it stays below; faster, the sand lifts it; faster still, it leaps.
+    const fast = this.hunting ? 0.3 : this.level;
+    const lift = smooth(clamp(fast / 0.55)), leap = clamp((fast - 0.2) / 0.7) ** 1.3;
+    this.roll += (real * Math.PI * 2) / (length * (0.7 + 0.3 * leap));
+    const c = Math.cos(this.heading) * r * 1.5, d = Math.sin(this.heading) * r * 1.5;
+    // A tired one keeps below the hollows, a fast one does not mind them.
+    const under = [dune(this.x, this.z), dune(this.x + c, this.z + d), dune(this.x - c, this.z - d), dune(this.x + d, this.z - c), dune(this.x - d, this.z + c)];
+    const ground = mix(Math.min(...under), (under[0]! * 2 + under[1]! + under[2]!) / 4, lift);
+    const near = this.hunting && thumper && Math.hypot(thumper.x - this.x, thumper.z - this.z) < length * 0.4;
+    const goal = ground + r * mix(-DEEP, -0.35, near ? 0 : lift) + leap * (length * 0.17 + r) * (Math.sin(this.roll) + 0.15 * Math.cos(2 * this.roll));
+    // A heavy thing bends its way, it does not jump to it: a spring over the distance swum, not over time.
+    const reach = length * 0.055, oy = this.y;
+    const n = Math.max(1, Math.ceil(real / (reach * 0.2))), h = real / n;
+    for (let i = 0; i < n; i++) {
+      this.rise += (((goal - this.y) / reach - 2 * this.rise) / reach) * h;
+      this.rise = clamp(this.rise, -1.6, 1.6);
+      this.y += this.rise * h;
+    }
+    this.ahead += Math.hypot(real, this.y - oy);
     const { trail, gap } = this;
     const fresh = Math.min(TRAIL - 1, Math.floor(this.ahead / gap));
     if (fresh > 0) {
-      const px = trail[0]!, pz = trail[1]!;
-      trail.copyWithin(fresh * 2, 0, (TRAIL - fresh) * 2);
+      const px = trail[0]!, py = trail[1]!, pz = trail[2]!;
+      trail.copyWithin(fresh * 3, 0, (TRAIL - fresh) * 3);
       for (let i = 0; i < fresh; i++) {
         const t = 1 - i / fresh;
-        trail[i * 2] = mix(px, this.x, t); trail[i * 2 + 1] = mix(pz, this.z, t);
+        trail[i * 3] = mix(px, this.x, t); trail[i * 3 + 1] = mix(py, this.y, t); trail[i * 3 + 2] = mix(pz, this.z, t);
       }
       this.ahead -= fresh * gap;
     }
   }
 
-  /**
-   * The body goes where the head went, and rolls: the arches stay in place while it slides through them, as high as the
-   * sound is loud, and a swell of sound runs down it from head to tail.
-   */
+  /** The body goes exactly where the head went. Nothing of it can come up, or go, in any other way. */
   private follow(): void {
-    const { nodes, trail, gap, length, r } = this;
-    const step = length / (NODES - 1), wave = (Math.PI * 2) / (length * 0.72);
-    let s = 0, slope = 0;
-    for (let n = 0; n < NODES; n++) {
-      const f = clamp((s - this.ahead) / gap, 0, TRAIL - 1.001), i = Math.floor(f), t = f - i;
-      const x = mix(trail[i * 2]!, trail[i * 2 + 2]!, t), z = mix(trail[i * 2 + 1]!, trail[i * 2 + 3]!, t);
-      const loud = clamp(this.felt[Math.round((n / NODES) * (FELT - 1))]! * 1.45) * this.free_;
-      const out = loud ** 0.85;
-      const high = out ** 1.4 * (length * 0.15 + r * 0.8);
-      const a = (this.gone - s) * wave;
-      // Arches rounder above the sand than below it.
-      const arch = Math.sin(a) + 0.18 * Math.cos(2 * a);
-      nodes[n * 3] = x;
-      nodes[n * 3 + 1] = dune(x, z) + r * mix(-2.3, -0.1, out) + high * arch;
-      nodes[n * 3 + 2] = z;
-      slope = high * wave * (Math.cos(a) - 0.36 * Math.sin(2 * a));
-      s += step / Math.sqrt(1 + slope * slope);
-    }
-    // A body as thick as this does not follow every bump.
-    for (let pass = 0; pass < 6; pass++) {
-      let before = nodes[1]!;
-      for (let n = 1; n + 1 < NODES; n++) {
-        const own = nodes[n * 3 + 1]!;
-        nodes[n * 3 + 1] = 0.25 * before + 0.5 * own + 0.25 * nodes[n * 3 + 4]!;
-        before = own;
-      }
+    const { nodes, trail, gap, length } = this;
+    nodes[0] = this.x; nodes[1] = this.y; nodes[2] = this.z;
+    for (let n = 1; n < NODES; n++) {
+      const f = Math.min(TRAIL - 1.001, Math.max(0, ((n / (NODES - 1)) * length - this.ahead) / gap)), i = Math.floor(f), t = f - i;
+      for (let c = 0; c < 3; c++) nodes[n * 3 + c] = mix(trail[i * 3 + c]!, trail[i * 3 + 3 + c]!, t);
     }
   }
 
   /** Sand thrown up wherever the body goes through the surface. */
   private disturb(dt: number, splash: Splash): void {
     let shown = 0;
-    this.feltClock += dt * 60;
-    while (this.feltClock >= 1) { this.feltClock -= 1; this.felt.copyWithin(1, 0, FELT - 1); this.felt[0] = this.level; }
     const { nodes, r } = this;
     const vx = Math.cos(this.heading) * this.speed, vz = Math.sin(this.heading) * this.speed;
     for (let n = 0; n < NODES; n++) {
       const x = nodes[n * 3]!, y = nodes[n * 3 + 1]!, z = nodes[n * 3 + 2]!;
       const g = dune(x, z);
-      if (y > g) shown += 1 / NODES;
+      if (y + r * 0.8 > g) shown += 1 / NODES;
       if (Math.abs(y - g) < r && this.speed > 0.12) {
         const n1 = Math.min(NODES - 1, n + 1) * 3;
         const steep = clamp((Math.abs(nodes[n1 + 1]! - y) / (this.length / NODES)) * 1.5, 0.12, 1);
@@ -339,8 +344,8 @@ export class Flock {
       this.worms.forEach((w, i) => {
         const row = i * HISTORY;
         this.history.copyWithin(row + 1, row, row + HISTORY - 1);
-        const coal = 0.15 + 0.09 * Math.sin(this.breath * 0.7 + i * 1.3) + 0.5 * (w.stir > 0 ? w.level : 0);
-        this.history[row] = coal + 1.25 * w.now ** 1.15;
+        const coal = 0.13 + 0.3 * w.level + 0.07 * Math.sin(this.breath * 0.7 + i * 1.3);
+        this.history[row] = coal + 1.1 * w.now;
       });
     }
   }

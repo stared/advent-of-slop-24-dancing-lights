@@ -8,9 +8,11 @@ A sandbox in the snow, and fourteen miniature sandworms wearing Christmas lights
 Sing to them, paste a YouTube link, play the built-in carol or open a file. Sound is measured in the browser, not
 recorded or sent anywhere.
 
-One rule: **the louder a worm's own notes, the more of it comes out of the sand**. A glow deep down, a wake, a back, then
-arches rolling through the dunes, with no steps in between. Low notes belong to the big worms on the left, high ones to
-the small on the right. Their lights show the sound at once, and it runs down each body from head to tail.
+Sound does not place them, **it pushes them**. Each worm gathers momentum from its own notes and keeps it for a while when
+they are gone, the heavier the slower. One note is a nudge, a song is a current. The faster a worm swims, the higher it
+rides: a glow deep down, a wake, a back, then arches over the dunes. It comes up head first and goes down tail last. Low
+notes belong to the big worms on the left, high ones to the small on the right. Lights weigh nothing, so theirs answer at
+once, and the sound runs down each body from head to tail.
 
 Also: a held note slowly arranges the sand into its Chladni figure, "shhh" sends everyone under, spice comes up where a
 worm has been, and in silence one turns over in its sleep now and then. Click the sand to plant a thumper. Drag to look
@@ -39,9 +41,9 @@ shadows on the dunes, or a glow through the sand when buried. Three.js and WebGL
 
 ## How it was made
 
-Claude Opus 5.6 in Claude Code, from a short prompt and one round of criticism, which moved the lights from
-poles onto the worms and got the worms to swim instead of stand. About 160 thousand tokens written, 270 thousand
-read, and 7 million read again from cache. Checked in Chromium on a Mac with a synthetic voice, not yet with a real one, nor on a
+Claude Opus 5.6 in Claude Code, from a short prompt and two rounds of criticism, which moved the lights
+from poles onto the worms, got the worms to swim instead of stand, and turned sound from a position into a force. About 180 thousand tokens written, 300 thousand
+read, and 9 million read again from cache. Checked in Chromium on a Mac with a synthetic voice, not yet with a real one, nor on a
 real phone.
 
 ```sh
