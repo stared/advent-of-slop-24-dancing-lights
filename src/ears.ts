@@ -1,13 +1,14 @@
 import { FFT, hann } from './fft';
+import { Pulse } from './pulse';
 
 // What the sandbox hears. Two windowed Fourier transforms run side by side, because one cannot be good at both:
 // a long window (about 85 ms) tells neighbouring notes apart, a short one (about 21 ms) tells when something began.
+// The long one is here. The short one, and the rhythm that comes out of it, is in pulse.ts.
 
 export const BANDS = 48;
 const LOW = 55;
 const HIGH = 7040;
 const LONG = 4096;
-const SHORT = 1024;
 
 export const bandHz = (i: number): number => LOW * (HIGH / LOW) ** (i / (BANDS - 1));
 export const hzBand = (hz: number): number => (Math.log(hz / LOW) / Math.log(HIGH / LOW)) * (BANDS - 1);
@@ -51,26 +52,24 @@ export class Ears {
   readonly bass = new Onset();
   readonly mid = new Onset();
   readonly high = new Onset();
-  bpm = 0;
-  beat = 0; // counts beats, with a fraction
-  steady = 0; // 0..1, trust in the tempo
+  hits = 0; // clear beginnings so far, no more than five a second
+  private since = 1;
+  readonly pulse: Pulse;
 
   private readonly wave = new Float32Array(LONG);
   private readonly long = new FFT(LONG);
-  private readonly short = new FFT(SHORT);
   private readonly acf = new FFT(LONG * 2);
   private readonly longWin = hann(LONG);
-  private readonly shortWin = hann(SHORT);
   private readonly power = new Float32Array(LONG / 2);
-  private readonly before = new Float32Array(SHORT / 2);
   private readonly floor = new Float32Array(BANDS).fill(-70);
   private peak = -30;
   private loudest = -34;
-  private readonly fluxes = new Float32Array(512); // onset strength, 60 per second, for the tempo
-  private fluxAt = 0;
-  private fluxClock = 0;
-  private fluxMax = 0;
-  private tempoClock = 0;
+  private quiet = 0; // seconds without a source, which has no clock then
+
+  /** `voices` are the notes, in Hz, whose beginnings are followed one by one. */
+  constructor(voices: number[]) {
+    this.pulse = new Pulse(voices, ([a, b, c], dt) => { this.bass.update(a, dt); this.mid.update(b, dt); this.high.update(c, dt); if (this.bass.hit + this.mid.hit > 0 && this.since > 0.2) { this.hits++; this.since = 0; } this.since += dt; });
+  }
 
   update(source: AnalyserNode | null, dt: number): void {
     if (source) source.getFloatTimeDomainData(this.wave);
@@ -88,9 +87,9 @@ export class Ears {
     this.energy = mix(this.energy, this.loud, ease(dt, this.loud > this.energy ? 0.9 : 1.6));
 
     this.spectrum(rate, dt, db);
-    this.onsets(rate, dt, loud);
     this.voice(rate, dt, loud);
-    this.tempo(dt);
+    this.quiet += dt;
+    this.pulse.update(this.wave, rate, source ? source.context.currentTime : this.quiet, dt, loud);
   }
 
   private spectrum(rate: number, dt: number, db: number): void {
@@ -141,27 +140,6 @@ export class Ears {
     }
   }
 
-  private onsets(rate: number, dt: number, loud: number): void {
-    const { re, im } = this.short;
-    for (let i = 0; i < SHORT; i++) { re[i] = this.wave[LONG - SHORT + i]! * this.shortWin[i]!; im[i] = 0; }
-    this.short.run();
-    const hz = rate / SHORT;
-    const flux = [0, 0, 0], n = [0, 0, 0];
-    for (let i = 1; i < SHORT / 2; i++) {
-      const mag = Math.log(1 + (Math.hypot(re[i]!, im[i]!) / (SHORT * 0.25)) * 800);
-      const f = i * hz;
-      const zone = f < 190 ? 0 : f < 2000 ? 1 : 2;
-      if (f < 9000) { flux[zone]! += Math.max(0, mag - this.before[i]!); n[zone]!++; }
-      this.before[i] = mag;
-    }
-    const gate = clamp(loud * 6);
-    const [a, b, c] = flux.map((v, i) => (v / n[i]!) * [2.2, 4, 5][i]! * gate) as [number, number, number];
-    this.bass.update(a, dt);
-    this.mid.update(b, dt);
-    this.high.update(c, dt);
-    this.fluxMax = Math.max(this.fluxMax, a + 0.6 * b + 0.3 * c);
-  }
-
   /** Pitch from the autocorrelation of the wave. */
   private voice(rate: number, dt: number, loud: number): void {
     const { re, im } = this.acf;
@@ -202,41 +180,5 @@ export class Ears {
 
     const hiss = this.noisy > 0.28 && this.bright > 0.72 && clear < 0.2 && this.bands[6]! < 0.45 && loud > 0.1;
     this.hush = clamp(this.hush + (hiss ? dt / 0.55 : -dt / 1.2));
-  }
-
-  private tempo(dt: number): void {
-    this.fluxClock += dt;
-    while (this.fluxClock > 1 / 60) {
-      this.fluxClock -= 1 / 60;
-      this.fluxes[this.fluxAt++ % 512] = this.fluxMax;
-      this.fluxMax = 0;
-    }
-    this.tempoClock += dt;
-    if (this.tempoClock > 0.5) {
-      this.tempoClock = 0;
-      const at = (i: number): number => this.fluxes[(this.fluxAt + i) % 512]!;
-      let mean = 0;
-      for (let i = 0; i < 512; i++) mean += at(i) / 512;
-      const auto = (lag: number): number => {
-        let s = 0;
-        for (let i = 0; i + lag < 512; i++) s += (at(i) - mean) * (at(i + lag) - mean);
-        return s / (512 - lag);
-      };
-      const zero = auto(0) + 1e-6;
-      let best = 0, lag = 0;
-      for (let l = 20; l <= 56; l++) {
-        // 64 to 180 beats a minute, with a liking for about 110
-        const v = ((auto(l) + 0.5 * auto(l * 2)) / zero) * Math.exp(-0.5 * (Math.log2(l / 33) / 0.7) ** 2);
-        if (v > best) { best = v; lag = l; }
-      }
-      this.steady = mix(this.steady, clamp(best * 2) * clamp(this.energy * 6), 0.4);
-      if (best > 0.12) {
-        const bpm = 3600 / lag;
-        this.bpm = Math.abs(bpm - this.bpm) > 9 ? bpm : mix(this.bpm, bpm, 0.3);
-      }
-    }
-    this.beat += (dt * (this.bpm || 60)) / 60;
-    const hit = Math.max(this.bass.hit, this.mid.hit * 0.5);
-    if (hit > 0) this.beat -= (this.beat - Math.round(this.beat)) * 0.3 * hit;
   }
 }

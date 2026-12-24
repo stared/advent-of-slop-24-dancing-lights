@@ -254,13 +254,20 @@ float girth(float a, float R, float L, float open){
   float q=a/L, tail=sqrt(clamp((1.-q)*1.9,0.,1.)); tail=min(mix(tail,1.,smoothstep(.45,.1,q)),1.);
   return R*tail*(1.+.05*open*smoothstep(3.,0.,a/R));
 }
-// What the worm heard a moment ago is now that much farther down its back.
-float heard(float a, float L, int w){ return texture(uHist,vec2((a/L*44.+uSince+.5)/64.,(float(w)+.5)/${WORMS}.)).r; }
+// What the worm heard a moment ago is now that much farther down its back. In the first rows: its own light, and how much
+// the body swells; in the others: the flash of the beat, and whose turn it is, the odd bulbs or the even ones.
+// The beat runs down three times as fast as the notes, and the rest of the light makes way for it.
+vec4 past(float a, float L, float row){ return texture(uHist,vec2((a/L*(row>${WORMS - 1}.5?14.:44.)+uSince+.5)/64.,(row+.5)/${WORMS * 2}.)); }
+float swell(float a, float L, int w){ return 1.+.17*past(a,L,float(w)).g*smoothstep(0.,.12,a/L)*smoothstep(1.,.7,a/L); }
 `;
 /** The string: one bulb every so often, on a spiral. Lengths in radii. */
 const stringGLSL = /* glsl */ `
 const float STEP=.62, FIRST=1.25, TURN=1.05;
 vec3 tint(vec3 c, float k){ float h=fract(k*.618); return h<.25?mix(c,vec3(1.,.60,.28),.7):c; }
+vec3 lit(float a, float L, int w, vec3 dye, float k){
+  vec4 flash=past(a,L,float(w+${WORMS})); float turn=.5+.5*flash.a*(mod(k,2.)*2.-1.);
+  return tint(dye,k)*past(a,L,float(w)).r*(1.-.8*min(1.,dot(flash.rgb,vec3(.6))))+flash.rgb*mix(.12,1.6,turn);
+}
 `;
 
 
@@ -282,7 +289,7 @@ void main(){
       dr=nose<1.?(R-m)*(1.-nose)/max(lip,.12)/(R*1.9):-.02;
       // Rings, and a swallow that runs down the body with the sound.
       float x=a/(R*.52); float f=fract(x);
-      r*=1.+.045*(smoothstep(0.,.2,f)*smoothstep(1.,.75,f)-.6)*lip+.05*lip*(heard(a,L,w)-.3)*smoothstep(0.,.2,lev);
+      r*=1.+.045*(smoothstep(0.,.2,f)*smoothstep(1.,.75,f)-.6)*lip; r*=swell(a,L,w);
     } else {
       float k=(t-.8)/.2; a=k*k*R*3.2; r=m*sqrt(max(0.,1.-pow(k,3.)))*(1.-.12*k); dr=-.9; inn=.08+k;
     }
@@ -351,7 +358,7 @@ void main(){
     float k0=floor((vS.x-FIRST)/STEP+.5); int me=int(vW.z+.5); float L=uWorm[me].x; vec3 own=vec3(0.);
     for(int i=-3;i<=3;i++){ float k=k0+float(i), at_=FIRST+k*STEP; if(k<0.||at_*R>L*.8) continue;
       float dt=mod(vS.y-k*TURN+3.14159,6.28318)-3.14159; vec2 d=vec2(vS.x-at_,dt); float d2=dot(d,d)+.045;
-      own+=tint(uDye[me],k)*heard(at_*R,L,me)*(.045/d2)*exp(-d2*.55); }
+      own+=lit(at_*R,L,me,uDye[me],k)*(.045/d2)*exp(-d2*.55); }
     col+=alb*own*7.*(.35+.65*clamp(1.-low*.7,0.,1.));
     float rim=pow(1.-max(dot(n,v),0.),4.); col+=rim*uSky*.5*ao;
   } else {
@@ -430,8 +437,8 @@ ${bodyGLSL}${stringGLSL} varying vec3 vP, vN, vLive, vPaint; varying float vY;
 void main(){ int w=int(aWho.x+.5); vec4 W=uWorm[w]; float R=W.y, a=(FIRST+aWho.y*STEP)*R, th=aWho.y*TURN;
   vec3 c,T,N,B; spine(a,W.x,w,c,T,N,B); vec3 rad=cos(th)*N+sin(th)*B, sd=cross(T,rad);
   float size=.030+.055*R; vec3 y=normalize(rad+T*.55*(fract(aWho.y*.37)-.5)), x=normalize(cross(y,sd)); mat3 m=mat3(x,y,cross(x,y));
-  vY=position.y; vP=c+rad*(girth(a,R,W.x,W.z)*1.01)+m*position*size; vN=m*normal;
-  vPaint=tint(uDye[w],aWho.y); vLive=vPaint*heard(a,W.x,w);
+  vY=position.y; vP=c+rad*(girth(a,R,W.x,W.z)*swell(a,W.x,w)*1.01)+m*position*size; vN=m*normal;
+  vPaint=tint(uDye[w],aWho.y); vLive=lit(a,W.x,w,uDye[w],aWho.y);
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 export const bulbFrag = /* glsl */ `
 precision highp float; ${skyGLSL}
@@ -448,7 +455,7 @@ precision highp float; precision highp int; attribute float aWorm; ${bodyGLSL}${
 void main(){ int w=int(aWorm+.5); vec4 W=uWorm[w]; float R=W.y, last=W.x*.8/R; float x=min(FIRST+position.x*STEP,last), k=(x-FIRST)/STEP;
   float th=k*TURN, a=x*R; vec3 c,T,N,B; spine(a,W.x,w,c,T,N,B); vec3 rad=cos(th)*N+sin(th)*B, sd=cross(T,rad);
   vec3 go=normalize(T*-STEP+sd*TURN), side=cross(go,rad); vN=cos(position.y)*rad+sin(position.y)*side;
-  vP=c+rad*(girth(a,R,W.x,W.z)*1.005+.004)+vN*(.0035+.012*R); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
+  vP=c+rad*(girth(a,R,W.x,W.z)*swell(a,W.x,w)*1.005+.004)+vN*(.0035+.012*R); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 export const wireFrag = /* glsl */ `
 precision highp float; ${lightGLSL}
 varying vec3 vP, vN; void main(){ vec3 n=normalize(vN), v=normalize(cameraPosition-vP); vec3 a=vec3(.018,.035,.022);

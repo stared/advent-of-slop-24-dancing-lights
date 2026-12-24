@@ -22,9 +22,9 @@ if (!gl.extensions.has('EXT_color_buffer_float')) {
   throw new Error('This browser cannot draw into floating point textures, which the sand needs.');
 }
 
-const ears = new Ears();
-const sound = new Sound();
 const flock = new Flock();
+const ears = new Ears(flock.worms.map((w) => w.hz));
+const sound = new Sound();
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(27, 1, 0.5, 80);
 
@@ -82,6 +82,7 @@ const shared: Record<string, THREE.IUniform> = {
   uSpice: { value: new THREE.Vector3() },
   uSpark: { value: 0 },
   uShake: { value: 0 },
+  uLoud: { value: 0 },
   uPx: { value: 1 },
 };
 const sand = new Sand(gl, top.texture, shared.uBP!);
@@ -185,7 +186,7 @@ const snowMaterial = material(G.plainVert, G.snowFrag, { uSnowN: { value: pictur
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(at, 3));
   g.setAttribute('aFar', new THREE.BufferAttribute(far, 4));
-  const points = new THREE.Points(g, material(G.farVert, G.farFrag, { uLoud: { value: 0 } }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const points = new THREE.Points(g, material(G.farVert, G.farFrag, {}, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   points.frustumCulled = false;
   points.renderOrder = 6;
   scene.add(points);
@@ -195,7 +196,7 @@ const snowMaterial = material(G.plainVert, G.snowFrag, { uSnowN: { value: pictur
 
 const spine = new THREE.DataTexture(flock.spine, NODES, WORMS, THREE.RGBAFormat, THREE.FloatType);
 const frame = new THREE.DataTexture(flock.frame, NODES, WORMS, THREE.RGBAFormat, THREE.FloatType);
-const heard = new THREE.DataTexture(flock.history, 64, WORMS, THREE.RedFormat, THREE.FloatType);
+const heard = new THREE.DataTexture(flock.history, 64, WORMS * 2, THREE.RGBAFormat, THREE.FloatType);
 heard.magFilter = heard.minFilter = gl.extensions.has('OES_texture_float_linear') ? THREE.LinearFilter : THREE.NearestFilter;
 const wormUniforms = { uHist: { value: heard }, uSince: { value: 0 }, uSpine: { value: spine }, uFrame: { value: frame }, uWorm: { value: flock.worms.map((w) => new THREE.Vector4(w.length, w.r, 0, 0)) } };
 const above = new THREE.Scene();
@@ -367,16 +368,20 @@ const fly = (dt: number): void => {
 
 // ---------------------------------------------------------------- the lights, which are the spectrum
 
+const mixed = new THREE.Vector3();
 const shine = (): void => {
   heard.needsUpdate = true;
   wormUniforms.uSince.value = flock.since;
   const sum = shared.uGlowSum!.value as THREE.Vector3;
   sum.set(0, 0, 0);
   lamps.forEach((lamp, i) => {
-    const w = flock.worms[lamp.worm]!, c = dye[lamp.worm]!;
+    const w = flock.worms[lamp.worm]!, c = mixed;
     const n = Math.round(lamp.along * (NODES - 1)) * 3;
     const x = w.nodes[n]!, y = w.nodes[n + 1]!, z = w.nodes[n + 2]!;
-    const p = lamp.power * flock.history[lamp.worm * 64 + Math.min(62, Math.round(lamp.along * 44))]!;
+    const ago = Math.min(62, Math.round(lamp.along * 44)) * 4, own = lamp.worm * 256 + ago, beat = (lamp.worm + WORMS) * 256 + Math.round(lamp.along * 14) * 4;
+    const h = flock.history, p = lamp.power;
+    c.copy(dye[lamp.worm]!).multiplyScalar(h[own]! * (1 - 0.8 * Math.min(1, 0.6 * (h[beat]! + h[beat + 1]! + h[beat + 2]!))));
+    c.x += 1.3 * h[beat]!; c.y += 1.3 * h[beat + 1]!; c.z += 1.3 * h[beat + 2]!;
     // How far this stretch of the body is out of the sand, and how much sand is over it when it is not.
     const above = y - dune(x, z);
     const out = Math.min(1, Math.max(0, (above + w.r) / (1.6 * w.r)));
@@ -393,7 +398,10 @@ const shine = (): void => {
   // live on it.
   const whistle = ears.voiced * Math.min(1, Math.max(0, Math.log2((ears.pitch || 1) / 650) / 0.8));
   const c = new THREE.Color(1, 0.24, 0.03).lerp(new THREE.Color(1, 0.55, 0.18), ears.bright).lerp(new THREE.Color(0.07, 0.3, 1), whistle);
-  const s = 0.10 + 2.2 * warmth;
+  // With the beat, it breathes in time.
+  const { swing, steady } = ears.pulse;
+  const s = 0.10 + 2.2 * warmth * (1 - 0.35 * steady + 0.9 * swing);
+  shared.uLoud!.value = 1.6 * swing;
   (shared.uSpice!.value as THREE.Vector3).set(c.r, c.g, c.b).multiplyScalar(s * 1.6);
   shared.uSpark!.value = Math.min(1, warmth * (0.4 + ears.bright));
   shared.uShake!.value = tremble;

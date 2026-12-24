@@ -4,7 +4,8 @@ import { dune, LX, LZ, type V3 } from './place';
 // Fourteen worms, each with an ear for its own part of the spectrum: the longer the worm, the lower the notes it hears.
 // Sound does not say where a worm is. It pushes: each worm gathers momentum from its own notes, the heavier the slower,
 // and keeps it for a while when they are gone. The faster it swims, the higher it rides, until it goes over the dunes in
-// arches. What one sees is one body on one path: it comes up head first, and goes down tail last. Low notes live on the
+// arches. And it learns: when the sound repeats itself, they swim to the beat, in strokes, and each lights up for the notes
+// that it expects, not for those that it has already heard. What one sees is one body on one path: it comes up head first, and goes down tail last. Low notes live on the
 // left, high ones on the right.
 
 export const WORMS = 14;
@@ -26,6 +27,8 @@ export type Splash = (x: number, y: number, z: number, radius: number, strength:
 export class Worm {
   state: State = 'swim';
   now = 0; // how loud its own part of the spectrum is, at once: for its lights
+  hope = 0; // a note of its own that is due now, fading
+  spark = 0; // one that nobody expected
   level = 0; // momentum, 0..1: what the sound has given it so far, less what the sand has taken
   open = 0;
   shown = 0; // share of it above the sand
@@ -49,11 +52,13 @@ export class Worm {
   private lean = 0;
   private phase = Math.random() * 6.28;
   private side = 0;
+  readonly beats: number; // to a stroke
   readonly nodes = new Float32Array(NODES * 3);
 
   constructor(readonly index: number, readonly r: number, readonly length: number, readonly band: number, public x: number, public z: number) {
     this.gap = (length * 1.05) / (TRAIL - 2);
     this.hz = bandHz(band);
+    this.beats = r > 0.24 ? 2 : 1;
     this.homeX = x;
     this.homeZ = z;
     this.up = -r * 2.4;
@@ -110,8 +115,13 @@ export class Worm {
     // Its lights weigh nothing: they answer at once.
     this.now += (own * (1 - ears.hush) - this.now) * ease(dt, own > this.now ? 0.05 : 0.3);
 
+    const { heard, expected, steady } = ears.pulse, i = this.index;
+    this.hope = Math.max(steady * expected[i]!, this.hope * 2 ** (-dt / 0.13));
+    this.spark = Math.max((heard[i]! - 1.6 * this.hope) * ears.loud * (1 - ears.hush), this.spark * 2 ** (-dt / 0.09));
+
     // Its body does. A single note is a nudge; a song is a current. Turning over in its sleep is a small push from within.
-    const push = Math.max(own * (1 - ears.hush), this.stir > 0 ? 0.3 * Math.sin((Math.PI * this.stir) / STIR) ** 2 : 0);
+    // Knowing the tune carries it along.
+    const push = Math.max((own + (1 - own) * 0.3 * this.hope * ears.energy) * (1 - ears.hush), this.stir > 0 ? 0.3 * Math.sin((Math.PI * this.stir) / STIR) ** 2 : 0);
     const gather = 1.3 + 6 * this.r, keep = (3.2 + 11 * this.r) * (1 - 0.6 * ears.hush);
     this.level = clamp(this.level + dt * ((push * (1 - this.level)) / gather - ((1 - push) * this.level) / keep));
 
@@ -213,7 +223,8 @@ export class Worm {
     }
     this.heading += (clamp(bend, -3.2, 3.2) * dt * this.speed) / (0.35 + r * 2.6);
 
-    const step = this.speed * dt, ox = this.x, oz = this.z;
+    // In strokes, one to a beat, for the heavy ones one to two: the way made is the same, only its rhythm is that of the music.
+    const step = this.speed * dt * (1 + 0.75 * ears.pulse.steady * ears.pulse.stroke(this.beats)), ox = this.x, oz = this.z;
     this.x = clamp(ox + Math.cos(this.heading) * step, -LX / 2 + r + 0.08, LX / 2 - r - 0.08);
     this.z = clamp(oz + Math.sin(this.heading) * step, -LZ / 2 + r + 0.08, LZ / 2 - r - 0.08);
     const real = Math.hypot(this.x - ox, this.z - oz);
@@ -282,6 +293,9 @@ export class Worm {
 
 const STIR = 7;
 const HISTORY = 64;
+/** The colours of the beats, one after another. */
+const FAIRY = [[1, 0.06, 0.03], [1, 0.52, 0.08], [0.04, 0.8, 0.16], [0.1, 0.3, 1]] as const;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.35 : 1;
 
 /** Low on the left, high on the right. */
 const settle = (): Worm[] => Array.from({ length: WORMS }, (_, i) => {
@@ -293,8 +307,12 @@ const settle = (): Worm[] => Array.from({ length: WORMS }, (_, i) => {
 
 export class Flock {
   readonly worms = settle();
-  /** For each worm, what it heard at every sixtieth of a second, the latest first. */
-  readonly history = new Float32Array(HISTORY * WORMS);
+  /**
+   * For each worm, what became of it at every sixtieth of a second, the latest first. Then it runs down the body.
+   * First its own light, 0..1 and more, and how much it swells; in a second set of rows the flash of the beat, as a
+   * colour, and -1 or 1 for the bulbs whose turn it is.
+   */
+  readonly history = new Float32Array(HISTORY * WORMS * 2 * 4);
   since = 0; // how far into the next sixtieth
   private breath = 0;
   thumper: Thumper | null = null;
@@ -339,13 +357,26 @@ export class Flock {
     // Lights: coals that breathe when it is quiet, and then exactly what is heard.
     this.breath += dt;
     this.since += dt * 60;
+    const { pulse } = ears, { steady } = pulse;
+    // Without a beat to trust, every clear beginning is one, only softer and never early.
+    const which = steady > 0.3 ? pulse.count() : ears.hits;
+    const blow = 0.7 * (1 - steady) * Math.max(ears.bass.glow, ears.mid.glow) * ears.loud * (1 - ears.hush) * calm;
+    const size = steady * (0.3 + 0.7 * ears.energy) * calm;
+    const flash = Math.max(pulse.shape(0.1) * size, blow), c = FAIRY[((which % 4) + 4) % 4]!;
     while (this.since >= 1) {
       this.since -= 1;
       this.worms.forEach((w, i) => {
-        const row = i * HISTORY;
-        this.history.copyWithin(row + 1, row, row + HISTORY - 1);
+        const { history } = this, a = i * HISTORY * 4, b = (i + WORMS) * HISTORY * 4;
+        for (const row of [a, b]) history.copyWithin(row + 4, row, row + (HISTORY - 1) * 4);
         const coal = 0.13 + 0.3 * w.level + 0.07 * Math.sin(this.breath * 0.7 + i * 1.3);
-        this.history[row] = coal + 1.1 * w.now;
+        // The surer the beat, the more the light is in it, and the less in between.
+        history[a] = coal * (1 - 0.4 * size) + 1.1 * w.now * (1 - 0.6 * size) + 1.2 * w.hope * size;
+        history[a + 1] = pulse.shape(0.09 * w.beats, w.beats) * steady;
+        const s = 0.55 * Math.max(0, w.spark) * calm;
+        history[b] = 1.5 * flash * c[0] + s;
+        history[b + 1] = 1.5 * flash * c[1] + s * 0.8;
+        history[b + 2] = 1.5 * flash * c[2] + s * 0.6;
+        history[b + 3] = which % 2 ? 1 : -1;
       });
     }
   }
