@@ -45,7 +45,6 @@ export class Ears {
   energy = 0; // loudness over the last few seconds
   pitch = 0; // Hz, of the strongest single voice, 0 when there is none
   voiced = 0; // 0..1, how much there is one clear note
-  open = 0; // 0..1, from "ooo" to "aaa"
   bright = 0; // 0..1, where the weight of the spectrum is
   noisy = 0; // 0..1, from a tone to a hiss
   hush = 0; // 0..1, somebody says "shhh"
@@ -66,6 +65,7 @@ export class Ears {
   private readonly before = new Float32Array(SHORT / 2);
   private readonly floor = new Float32Array(BANDS).fill(-70);
   private peak = -30;
+  private loudest = -34;
   private readonly fluxes = new Float32Array(512); // onset strength, 60 per second, for the tempo
   private fluxAt = 0;
   private fluxClock = 0;
@@ -80,8 +80,11 @@ export class Ears {
     let sum = 0;
     for (let i = LONG - 2048; i < LONG; i++) sum += this.wave[i]! ** 2;
     const db = 10 * Math.log10(sum / 2048 + 1e-10);
-    const loud = clamp((db + 54) / 40);
-    this.loud = mix(this.loud, loud, ease(dt, loud > this.loud ? 0.02 : 0.12));
+    // Loud and quiet are told apart against the loudest of the last while, so that a whisper stays smaller than a shout and
+    // a soft verse smaller than its chorus, whatever the volume is set to.
+    this.loudest = Math.max(db, this.loudest - 0.5 * dt, -32);
+    const loud = clamp((db - this.loudest + 34) / 34) * clamp((db + 60) / 10);
+    this.loud = mix(this.loud, loud, ease(dt, loud > this.loud ? 0.03 : 0.12));
     this.energy = mix(this.energy, this.loud, ease(dt, this.loud > this.energy ? 0.9 : 1.6));
 
     this.spectrum(rate, dt, db);
@@ -133,7 +136,7 @@ export class Ears {
     this.peak = Math.max(top, this.peak - 2.5 * dt, -46);
     for (let b = 0; b < BANDS; b++) {
       const base = Math.max(this.floor[b]! + 7, this.peak - 34);
-      const v = clamp((levels[b]! - base) / Math.max(8, this.peak - base)) ** 1.4 * clamp((db + 60) / 14);
+      const v = clamp((levels[b]! - base) / Math.max(8, this.peak - base)) ** 1.2 * clamp((db + 60) / 14);
       this.bands[b] = mix(this.bands[b]!, v, ease(dt, v > this.bands[b]! ? 0.012 : 0.085));
     }
   }
@@ -159,7 +162,7 @@ export class Ears {
     this.fluxMax = Math.max(this.fluxMax, a + 0.6 * b + 0.3 * c);
   }
 
-  /** Pitch from the autocorrelation of the wave, then what the mouth that sings it is doing. */
+  /** Pitch from the autocorrelation of the wave. */
   private voice(rate: number, dt: number, loud: number): void {
     const { re, im } = this.acf;
     const N = LONG * 2;
@@ -184,7 +187,7 @@ export class Ears {
     let found = 0;
     for (lag = start + 1; lag < to && best > 0.4; lag++) {
       const v = value(lag);
-      if (v > best * 0.88 && v >= value(lag - 1) && v >= value(lag + 1)) {
+      if (v > best * 0.95 && v >= value(lag - 1) && v >= value(lag + 1)) {
         const a = value(lag - 1), b = value(lag + 1);
         found = rate / (lag + (0.5 * (a - b)) / (a - 2 * v + b - 1e-9));
         break;
@@ -196,16 +199,6 @@ export class Ears {
       const jump = this.pitch === 0 || Math.abs(Math.log2(found / this.pitch)) > 0.7;
       this.pitch = jump ? found : this.pitch * (found / this.pitch) ** ease(dt, 0.035);
     } else if (this.voiced < 0.05) this.pitch = 0;
-
-    // The first formant is low for "ooo" and "eee" and high for "aaa".
-    const band = (a: number, b: number): number => {
-      let p = 0;
-      for (let i = Math.round((a / rate) * LONG); i < (b / rate) * LONG; i++) p += this.power[i]!;
-      return p;
-    };
-    const ratio = 10 * Math.log10((band(580, 1250) + 1e-11) / (band(180, 480) + 1e-11));
-    const open = clamp((ratio + 14) / 18) * clamp(loud * 3);
-    this.open = mix(this.open, open, ease(dt, 0.05));
 
     const hiss = this.noisy > 0.28 && this.bright > 0.72 && clear < 0.2 && this.bands[6]! < 0.45 && loud > 0.1;
     this.hush = clamp(this.hush + (hiss ? dt / 0.55 : -dt / 1.2));

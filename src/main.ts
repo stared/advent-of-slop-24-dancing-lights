@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BANDS, Ears, ease } from './ears';
+import { Ears, ease } from './ears';
 import * as G from './glsl';
-import { BULBS, dune, HANGING, LX, LZ, noise, RIM, SNOW, strings, type V3 } from './place';
+import { dune, LAMPS, LX, LZ, noise, RIM, SNOW } from './place';
 import { Pass, Sand } from './sand';
 import { Sound } from './sound';
 import './style.css';
 import { Flock, NODES, WORMS } from './worms';
+import { videoId } from './youtube';
 
 const app = document.querySelector<HTMLElement>('#app');
 if (!app) throw new Error('Missing #app in index.html');
@@ -24,7 +25,6 @@ if (!gl.extensions.has('EXT_color_buffer_float')) {
 const ears = new Ears();
 const sound = new Sound();
 const flock = new Flock();
-const lights = strings();
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(27, 1, 0.5, 80);
 
@@ -40,21 +40,41 @@ const picture = (name: string, tile = true): THREE.Texture => {
 };
 
 const PAINT = [new THREE.Color(1, 0.5, 0.14), new THREE.Color(1, 0.07, 0.03), new THREE.Color(1, 0.62, 0.3), new THREE.Color(0.06, 0.75, 0.16), new THREE.Color(0.08, 0.24, 1)];
-const POWER = [1, 1.15, 0.9, 0.85, 1.35];
-const paint = lights.bulbs.map((b) => PAINT[b.hue]!);
+// Each worm wears one colour, from the red of the lowest notes to the blue of the highest.
+const SCALE = [[1, 0.1, 0.03], [1, 0.34, 0.07], [1, 0.52, 0.15], [1, 0.66, 0.36], [0.04, 0.68, 0.2], [0.08, 0.26, 1]].map(([r, g, b]) => new THREE.Color(r!, g!, b!));
+const dye = flock.worms.map((w) => {
+  const f = Math.min(0.9999, Math.max(0, (w.band - 2) / 42)) * (SCALE.length - 1), i = Math.floor(f);
+  const c = SCALE[i]!.clone().lerp(SCALE[i + 1]!, f - i);
+  return new THREE.Vector3(c.r, c.g, c.b);
+});
+// Which worm each lamp is on, and how far along: the big ones carry more.
+const lamps: { worm: number; along: number; power: number }[] = [];
+{
+  const share = flock.worms.map((w) => w.r ** 0.4);
+  const total = share.reduce((a, b) => a + b);
+  const count = share.map((s) => Math.max(1, Math.floor((s / total) * LAMPS)));
+  for (let i = 0; count.reduce((a, b) => a + b) < LAMPS; i++) count[i % 5]!++;
+  while (count.reduce((a, b) => a + b) > LAMPS) count[count.indexOf(Math.max(...count))]!--;
+  flock.worms.forEach((w, i) => {
+    for (let k = 0; k < count[i]!; k++) {
+      const along = 0.05 + 0.75 * ((k + 0.5) / count[i]!);
+      lamps.push({ worm: i, along, power: (0.35 + 3.4 * w.r) / Math.sqrt(count[i]!) });
+    }
+  });
+}
 const top = new THREE.WebGLRenderTarget(384, 256, { type: THREE.HalfFloatType });
 
 const shared: Record<string, THREE.IUniform> = {
-  uBP: { value: lights.bulbs.map((b) => new THREE.Vector3(...b.at)) },
-  uBC: { value: lights.bulbs.map(() => new THREE.Vector3()) },
-  uLive: { value: lights.bulbs.map(() => new THREE.Vector3()) },
-  uPaint: { value: paint.map((c) => new THREE.Vector3(c.r, c.g, c.b)) },
+  uBP: { value: lamps.map(() => new THREE.Vector3()) },
+  uBC: { value: lamps.map(() => new THREE.Vector3()) },
+  uUnder: { value: lamps.map(() => new THREE.Vector4()) },
+  uDye: { value: dye },
   uTop: { value: top.texture },
   uPack: { value: null },
   uVis: { value: null },
   uKeyDir: { value: new THREE.Vector3(-0.8, 0.27, -0.5).normalize() },
-  uKeyCol: { value: new THREE.Vector3(1, 0.6, 0.3).multiplyScalar(0.62) },
-  uSky: { value: new THREE.Vector3(0.05, 0.085, 0.17).multiplyScalar(0.66) },
+  uKeyCol: { value: new THREE.Vector3(1, 0.6, 0.3).multiplyScalar(0.95) },
+  uSky: { value: new THREE.Vector3(0.05, 0.08, 0.15).multiplyScalar(0.8) },
   uGlowSum: { value: new THREE.Vector3() },
   uTime: { value: 0 },
   uPhoto: { value: picture('sky', false) },
@@ -106,12 +126,6 @@ const wood = material(G.plainVert, G.woodFrag, { uWood: { value: picture('rough_
       board(LZ, s * (LX / 2 + THICK / 2), y, 0, true);
     }
   }
-  for (const [x, y, z] of lights.poles) {
-    const h = y - SNOW + 0.4;
-    const g = new THREE.CylinderGeometry(0.045, 0.055, h, 12).toNonIndexed();
-    g.translate(x * 1.022, y - h / 2 + 0.06, z * 1.03);
-    boards.push(g);
-  }
   add(mergeGeometries(boards)!, wood);
 }
 
@@ -157,68 +171,7 @@ const snowMaterial = material(G.plainVert, G.snowFrag, { uSnowN: { value: pictur
   add(caps_, snowMaterial);
 }
 
-// ---------------------------------------------------------------- lights
-
-const SMALL = 0.82;
-{
-  const outline = [[0, -0.2], [0.02, -0.19], [0.045, -0.16], [0.066, -0.115], [0.077, -0.065], [0.074, -0.02], [0.058, 0.02], [0.044, 0.045], [0.046, 0.046], [0.046, 0.12], [0.03, 0.13], [0, 0.13]];
-  const curve = new THREE.SplineCurve(outline.map(([x, y]) => new THREE.Vector2(x! * SMALL, y! * SMALL)));
-  const lathe = new THREE.LatheGeometry(curve.getPoints(40), 28);
-  const g = new THREE.InstancedBufferGeometry();
-  g.index = lathe.index;
-  g.setAttribute('position', lathe.getAttribute('position'));
-  g.setAttribute('normal', lathe.getAttribute('normal'));
-  g.setAttribute('aI', new THREE.InstancedBufferAttribute(Float32Array.from({ length: BULBS }, (_, i) => i), 1));
-  g.setAttribute('aDown', new THREE.InstancedBufferAttribute(new Float32Array(lights.bulbs.flatMap((b) => b.down)), 3));
-  g.instanceCount = BULBS;
-  add(g, material(G.bulbVert, G.bulbFrag, {}, { side: THREE.DoubleSide }));
-
-  const halo = new THREE.InstancedBufferGeometry();
-  const q = new THREE.PlaneGeometry(1, 1);
-  halo.index = q.index;
-  halo.setAttribute('position', q.getAttribute('position'));
-  halo.setAttribute('aI', g.getAttribute('aI'));
-  halo.instanceCount = BULBS;
-  add(halo, material(G.haloVert, G.haloFrag, {}, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), 20);
-}
-
-/** A wire along a path; it can be laid anew when the path moves. */
-class Wire {
-  readonly geometry = new THREE.BufferGeometry();
-  constructor(readonly path: V3[], private readonly r: number) {
-    const n = path.length;
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 18), 3));
-    this.geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 18), 3));
-    const index: number[] = [];
-    for (let i = 0; i + 1 < n; i++) for (let k = 0; k < 6; k++) {
-      const a = i * 6 + k, b = i * 6 + ((k + 1) % 6);
-      index.push(a, b, a + 6, b, b + 6, a + 6);
-    }
-    this.geometry.setIndex(index);
-    this.lay();
-    add(this.geometry, material(G.plainVert, G.wireFrag, {}, { side: THREE.DoubleSide }));
-  }
-  lay(): void {
-    const p = this.geometry.getAttribute('position'), q = this.geometry.getAttribute('normal');
-    const t = new THREE.Vector3(), s = new THREE.Vector3(), u = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    this.path.forEach((c, i) => {
-      const a = this.path[Math.max(0, i - 1)]!, b = this.path[Math.min(this.path.length - 1, i + 1)]!;
-      t.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-      s.crossVectors(t, up).normalize();
-      u.crossVectors(s, t);
-      for (let k = 0; k < 6; k++) {
-        const w = (k / 6) * 6.2832, x = Math.cos(w), y = Math.sin(w);
-        q.setXYZ(i * 6 + k, s.x * x + u.x * y, s.y * x + u.y * y, s.z * x + u.z * y);
-        p.setXYZ(i * 6 + k, c[0] + (s.x * x + u.x * y) * this.r, c[1] + (s.y * x + u.y * y) * this.r, c[2] + (s.z * x + u.z * y) * this.r);
-      }
-    });
-    p.needsUpdate = q.needsUpdate = true;
-  }
-}
-for (const w of lights.wires) new Wire(w, 0.013);
-const buried = new Wire(lights.buried.path, 0.013);
-const flat = lights.buried.path.map((p) => p[1]);
-const raised = new Float32Array(flat.length);
+// ---------------------------------------------------------------- far away
 
 {
   // Other people's lights, far away among the trees.
@@ -242,10 +195,12 @@ const raised = new Float32Array(flat.length);
 
 const spine = new THREE.DataTexture(flock.spine, NODES, WORMS, THREE.RGBAFormat, THREE.FloatType);
 const frame = new THREE.DataTexture(flock.frame, NODES, WORMS, THREE.RGBAFormat, THREE.FloatType);
-const wormUniforms = { uSpine: { value: spine }, uFrame: { value: frame }, uWorm: { value: flock.worms.map((w) => new THREE.Vector4(w.length, w.r, 0, 0)) } };
+const heard = new THREE.DataTexture(flock.history, 64, WORMS, THREE.RedFormat, THREE.FloatType);
+heard.magFilter = heard.minFilter = gl.extensions.has('OES_texture_float_linear') ? THREE.LinearFilter : THREE.NearestFilter;
+const wormUniforms = { uHist: { value: heard }, uSince: { value: 0 }, uSpine: { value: spine }, uFrame: { value: frame }, uWorm: { value: flock.worms.map((w) => new THREE.Vector4(w.length, w.r, 0, 0)) } };
 const above = new THREE.Scene();
 {
-  const ALONG = 300, AROUND = 56, ROWS = 5, TEETH = 60;
+  const ALONG = 240, AROUND = 44, ROWS = 5, TEETH = 48;
   const skin: number[] = [], side: number[] = [], index: number[] = [];
   for (let i = 0; i <= ALONG; i++) for (let k = 0; k <= AROUND; k++) {
     skin.push(i / ALONG, (k / AROUND) * Math.PI * 2, 0, 0);
@@ -275,6 +230,37 @@ const above = new THREE.Scene();
   const shadow = new THREE.Mesh(make(skinOnly), material(G.wormVert(true), G.wormTopFrag, wormUniforms, { side: THREE.DoubleSide }));
   shadow.frustumCulled = false;
   above.add(shadow);
+
+  // Their strings of lights: a wire wound around, a small glass bulb every so often.
+  const outline = [[0, 0], [0.34, 0], [0.34, 0.5], [0.5, 0.62], [0.66, 0.95], [0.62, 1.35], [0.4, 1.8], [0.12, 2.1], [0, 2.14]];
+  const lathe = new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x!, y!)), 12);
+  const who: number[] = [];
+  let longest = 0;
+  flock.worms.forEach((w, i) => {
+    const n = Math.floor((w.length * 0.8) / w.r / 0.62 - 1.25 / 0.62);
+    longest = Math.max(longest, n);
+    for (let k = 0; k < n; k++) who.push(i, k);
+  });
+  const bulbs = new THREE.InstancedBufferGeometry();
+  bulbs.index = lathe.index;
+  bulbs.setAttribute('position', lathe.getAttribute('position'));
+  bulbs.setAttribute('normal', lathe.getAttribute('normal'));
+  bulbs.setAttribute('aWho', new THREE.InstancedBufferAttribute(new Float32Array(who), 2));
+  bulbs.instanceCount = who.length / 2;
+  add(bulbs, material(G.bulbVert, G.bulbFrag, wormUniforms, { side: THREE.DoubleSide }));
+
+  const at: number[] = [], order: number[] = [];
+  const steps = longest * 5;
+  for (let i = 0; i <= steps; i++) for (let k = 0; k < 5; k++) {
+    at.push(i / 5, (k / 5) * Math.PI * 2, 0);
+    if (i < steps) { const a = i * 5 + k, b = i * 5 + ((k + 1) % 5); order.push(a, b, a + 5, b, b + 5, a + 5); }
+  }
+  const wire = new THREE.InstancedBufferGeometry();
+  wire.setIndex(order);
+  wire.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  wire.setAttribute('aWorm', new THREE.InstancedBufferAttribute(Float32Array.from({ length: WORMS }, (_, i) => i), 1));
+  wire.instanceCount = WORMS;
+  add(wire, material(G.wireVert, G.wireFrag, wormUniforms, { side: THREE.DoubleSide }));
 }
 
 // The thumper, for the season.
@@ -377,33 +363,26 @@ const fly = (dt: number): void => {
 
 // ---------------------------------------------------------------- the lights, which are the spectrum
 
-const live = new Float32Array(BULBS);
-const past = new Float32Array(120); // loudness, 60 a second, for the string in the sand
-let pastAt = 0, pastClock = 0;
-const shine = (dt: number, time: number): void => {
-  pastClock += dt;
-  while (pastClock > 1 / 60) {
-    pastClock -= 1 / 60;
-    past[pastAt++ % 120] = Math.min(1, ears.loud * 0.55 + 0.9 * Math.max(ears.bass.glow, ears.mid.glow * 0.7));
-  }
-  const listening = Math.min(1, ears.energy * 8);
+const shine = (): void => {
+  heard.needsUpdate = true;
+  wormUniforms.uSince.value = flock.since;
   const sum = shared.uGlowSum!.value as THREE.Vector3;
   sum.set(0, 0, 0);
-  lights.bulbs.forEach((b, i) => {
-    let want: number;
-    if (b.delay < 0) {
-      const f = b.band, k = Math.min(BANDS - 2, Math.floor(f));
-      want = Math.max(ears.bands[k]! * (1 - (f - k)), ears.bands[k + 1]! * (f - k));
-      want = 1.9 * want ** 1.3 + 0.35 * ears.high.glow * ((i * 7 + Math.floor(time * 12)) % 5 === 0 ? 1 : 0);
-    } else want = 1.5 * past[(pastAt - 1 - Math.round(b.delay * 60) + 240) % 120]! ** 1.4;
-    // Left alone they breathe, each at its own pace.
-    const idle = 0.34 + 0.16 * Math.sin(time * (0.5 + 0.13 * (i % 7)) + i * 2.4);
-    want = want + idle * (1 - 0.72 * listening);
-    live[i] = live[i]! + (want - live[i]!) * ease(dt, want > live[i]! ? 0.018 : 0.075);
-    const c = paint[i]!, p = POWER[b.hue]! * live[i]! * (b.delay < 0 ? 1 : 0.5);
-    (shared.uBC!.value as THREE.Vector3[])[i]!.set(c.r, c.g, c.b).multiplyScalar(p * 0.72);
-    (shared.uLive!.value as THREE.Vector3[])[i]!.set(c.r, c.g, c.b).multiplyScalar(live[i]! * POWER[b.hue]! * 5);
-    sum.x += c.r * p / BULBS; sum.y += c.g * p / BULBS; sum.z += c.b * p / BULBS;
+  lamps.forEach((lamp, i) => {
+    const w = flock.worms[lamp.worm]!, c = dye[lamp.worm]!;
+    const n = Math.round(lamp.along * (NODES - 1)) * 3;
+    const x = w.nodes[n]!, y = w.nodes[n + 1]!, z = w.nodes[n + 2]!;
+    const p = lamp.power * flock.history[lamp.worm * 64 + Math.min(62, Math.round(lamp.along * 44))]!;
+    // How far this stretch of the body is out of the sand, and how much sand is over it when it is not.
+    const above = y - dune(x, z);
+    const out = Math.min(1, Math.max(0, (above + w.r) / (1.6 * w.r)));
+    const cover = Math.max(0, -above - w.r * 0.8);
+    (shared.uBP!.value as THREE.Vector3[])[i]!.set(x, y, z);
+    (shared.uBC!.value as THREE.Vector3[])[i]!.copy(c).multiplyScalar(p * out * 0.85);
+    const wide = w.r * 1.15 + cover * 0.8;
+    const thin = (1 - out) * Math.exp(-cover / (0.14 + w.r));
+    (shared.uUnder!.value as THREE.Vector4[])[i]!.set(c.x, c.y, c.z, 0).multiplyScalar(p * thin * 2.3).setW(1 / (wide * wide));
+    sum.addScaledVector(c, (p * (out + 0.25 * thin)) / 9);
   });
 
   // Spice: amber for low and dark sounds, white gold for bright ones, and for a whistle the blue of the eyes of those who
@@ -415,30 +394,6 @@ const shine = (dt: number, time: number): void => {
   shared.uSpark!.value = Math.min(1, ears.high.glow + ears.bright * ears.loud);
   shared.uShake!.value = ears.bass.glow;
 
-  // The buried string rides on the backs of those who pass below.
-  const { path } = lights.buried;
-  path.forEach((p, i) => {
-    let lift = 0;
-    for (const w of flock.worms) for (let n = 0; n < NODES; n += 5) {
-      const dx = w.nodes[n * 3]! - p[0], dz = w.nodes[n * 3 + 2]! - p[2], d2 = (dx * dx + dz * dz) / (w.r * w.r);
-      if (d2 > 7) continue;
-      const over = w.nodes[n * 3 + 1]! + w.r - flat[i]!;
-      if (over > -w.r && over < w.r * 3) lift = Math.max(lift, Math.exp(-d2 * 0.75) * Math.max(over + 0.03, w.r * 0.9 * Math.exp((over / w.r) * 1.3)));
-    }
-    raised[i] = raised[i]! + (Math.min(lift, 0.5) - raised[i]!) * ease(dt, lift > raised[i]! ? 0.05 : 0.35);
-  });
-  // A wire does not bend sharply.
-  for (let pass = 0; pass < 10; pass++) {
-    let before = raised[0]!;
-    for (let i = 1; i + 1 < raised.length; i++) {
-      const own = raised[i]!;
-      raised[i] = 0.25 * before + 0.5 * own + 0.25 * raised[i + 1]!;
-      before = own;
-    }
-  }
-  path.forEach((p, i) => { p[1] = flat[i]! + raised[i]!; });
-  buried.lay();
-  for (let i = HANGING; i < BULBS; i++) (shared.uBP!.value as THREE.Vector3[])[i]!.y = path[4 + (i - HANGING) * 8]![1] + 0.065;
 };
 
 // ---------------------------------------------------------------- camera and lens
@@ -451,7 +406,7 @@ orbit.minDistance = 5;
 orbit.maxDistance = 26;
 orbit.minPolarAngle = 0.35;
 orbit.maxPolarAngle = 1.46;
-orbit.target.set(0, 0.95, 0);
+orbit.target.set(0, 0.8, 0.1);
 let touched = -99;
 orbit.addEventListener('start', () => { touched = clock; });
 orbit.addEventListener('end', () => { touched = clock; });
@@ -479,13 +434,13 @@ const resize = (): void => {
   camera.aspect = w / h;
   camera.fov = camera.aspect > 1 ? 27 : 36;
   camera.updateProjectionMatrix();
-  home = Math.min(23, Math.max(16.5, 16.5 * (1.7 / camera.aspect) ** 0.75));
+  home = Math.min(23, Math.max(14, 14 * (1.7 / camera.aspect) ** 0.75));
   shared.uPx!.value = h / 1080;
   develop.u.uAspect!.value = camera.aspect;
 };
 resize();
 addEventListener('resize', resize);
-camera.position.set(Math.sin(0.32) * home * 0.965, home * 0.26, Math.cos(0.32) * home * 0.965);
+camera.position.set(Math.sin(0.32) * home * 0.944, home * 0.29, Math.cos(0.32) * home * 0.944);
 orbit.update();
 
 let focus = 13;
@@ -507,7 +462,7 @@ const render = (time: number, dt: number): void => {
   let sum = held, total = held * to.copy(orbit.target).sub(eye).dot(ahead);
   for (const w of flock.worms) {
     if (w.shown < 0.05) continue;
-    const weight = w.shown * w.r * (w.state === 'swallow' ? 60 : 16) * (0.3 + w.level);
+    const weight = w.shown * w.r * (w.state === 'swallow' ? 60 : 9) * (0.3 + w.level);
     total += weight * to.set(w.nodes[0]!, w.nodes[1]!, w.nodes[2]!).sub(eye).dot(ahead);
     sum += weight;
   }
@@ -575,7 +530,7 @@ const step = (dt: number): void => {
     }
   } else lastThump = -1;
 
-  shine(dt, clock);
+  shine();
   sand.update(dt, clock, ears, flock);
 
   if (clock - touched > 7) {
@@ -584,7 +539,7 @@ const step = (dt: number): void => {
     const s = new THREE.Spherical().setFromVector3(at);
     const k = Math.min(1, (clock - touched - 7) / 6) * dt;
     s.theta += (0.42 * Math.sin(clock * 0.045 + 0.7) - s.theta) * 0.12 * k;
-    s.phi += (1.31 + 0.05 * Math.sin(clock * 0.07) - s.phi) * 0.15 * k;
+    s.phi += (1.275 + 0.05 * Math.sin(clock * 0.07) - s.phi) * 0.15 * k;
     s.radius += (home * (1 - 0.17 * ears.energy) - s.radius) * 0.25 * k;
     camera.position.setFromSpherical(s).add(orbit.target);
   }
@@ -597,53 +552,93 @@ const tick = (now: number): void => {
   if (real <= 0) return;
   step(Math.min(real, 0.05));
   render(clock, Math.min(real, 0.05));
+  meter(real);
   // Slower machines get fewer pixels, not fewer worms.
   slow = slow * 0.97 + Math.min(real, 0.2) * 0.03;
-  if (clock > 4 && slow > 1 / 40 && quality > 0.6) { quality = Math.max(0.6, quality * 0.85); slow = 1 / 60; resize(); }
+  if (clock > 4 && slow > 1 / 48 && quality > 0.6) { quality = Math.max(0.6, quality * 0.85); slow = 1 / 60; resize(); }
 };
 requestAnimationFrame(tick);
 
 // ---------------------------------------------------------------- what one can do
 
 const say = document.querySelector<HTMLElement>('#say')!;
-const buttons = [...document.querySelectorAll<HTMLButtonElement>('#play button')];
+const form = document.querySelector<HTMLFormElement>('#link')!;
+const field = form.querySelector('input')!;
 const file = document.querySelector<HTMLInputElement>('#file')!;
+const buttons = [...document.querySelectorAll<HTMLButtonElement>('#play [data-source]')];
+const REST = 'They sleep until they hear something.';
+let since = 0; // seconds of silence with a source on
+let warned = false;
+const tell = (text: string): void => { if (say.textContent !== text) say.textContent = text; };
 const show = (): void => {
   for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.source === sound.source));
+  buttons.find((b) => b.dataset.source === 'voice')!.textContent = sound.source === 'voice' ? 'Stop listening' : 'Sing';
+  buttons.find((b) => b.dataset.source === 'youtube')!.textContent = sound.source === 'youtube' ? 'Stop' : 'Play';
   document.body.classList.toggle('playing', sound.source !== 'none');
+  since = 0;
+  warned = false;
 };
-const attempt = async (what: () => Promise<void>, hint: string): Promise<void> => {
+let busy = false;
+const attempt = async (what: () => Promise<string>): Promise<void> => {
+  if (busy) return;
+  busy = true;
   try {
-    await what();
-    say.textContent = hint;
+    tell(await what());
   } catch (e) {
-    const name = e instanceof Error ? e.name : '';
-    say.textContent = name === 'NotAllowedError' ? 'The browser was not allowed to listen. Try the music instead.'
-      : name === 'NotFoundError' ? 'No microphone found. Try the music instead.'
-      : e instanceof Error && e.message ? e.message : 'That did not work.';
+    tell(e instanceof Error && e.message ? e.message : 'That did not work.');
   }
+  busy = false;
   show();
 };
-const HINTS = {
-  voice: 'Hum low for the old ones, high for the young. Hold a note. Open your mouth: aaa, ooo. Whistle. Then: shhh.',
-  file: 'Your music, only in this browser.',
-  tab: 'Listening to the other tab.',
-  score: 'Shchedryk, the Carol of the Bells, crossing the deep desert.',
+const playFile = (f: File): Promise<void> => attempt(async () => { await sound.playFile(f); return f.name; });
+const START: Record<string, () => void> = {
+  voice: () => void attempt(async () => {
+    const name = await sound.listen();
+    return `Hum low for the big ones, high for the small. Louder is taller. Shhh, and they go. (${name})`;
+  }),
+  score: () => void attempt(async () => { await sound.playScore(); return 'Shchedryk, the Carol of the Bells, crossing the deep desert.'; }),
+  file: () => file.click(),
+  youtube: () => form.requestSubmit(),
 };
-const playFile = (f: File): Promise<void> => attempt(() => sound.playFile(f), HINTS.file);
-for (const b of buttons) b.addEventListener('click', () => {
-  const s = b.dataset.source as keyof typeof HINTS;
-  if (sound.source === s) { sound.stop(); say.textContent = 'Click the sand to plant a thumper.'; show(); return; }
-  if (s === 'voice') void attempt(() => sound.listen(), HINTS.voice);
-  if (s === 'score') void attempt(() => sound.playScore(), HINTS.score);
-  if (s === 'tab') void attempt(() => sound.shareTab(), HINTS.tab);
-  if (s === 'file') file.click();
+for (const b of buttons) b.addEventListener('click', (e) => {
+  e.preventDefault();
+  if (sound.source === b.dataset.source) { sound.stop(); tell(REST); show(); } else START[b.dataset.source!]!();
 });
-sound.onend = show;
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const id = videoId(field.value);
+  if (!id) {
+    tell(field.value.trim() ? 'That is not a link to a YouTube video.' : 'Paste a link to a YouTube video first.');
+    field.focus();
+    return;
+  }
+  if (sound.canHearPage) tell('Your browser will ask to share this tab. Allow it, with its audio, so that they can hear the video.');
+  void attempt(() => sound.playVideo(id));
+});
+// A link pasted anywhere plays.
+addEventListener('paste', (e) => {
+  const text = e.clipboardData?.getData('text') ?? '';
+  if (!videoId(text)) return;
+  e.preventDefault();
+  field.value = text.trim();
+  form.requestSubmit();
+});
+sound.onend = (why) => { tell(why ?? REST); show(); };
 file.addEventListener('change', () => { const f = file.files?.[0]; if (f) void playFile(f); file.value = ''; });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) void playFile(f); });
-if (!('getDisplayMedia' in (navigator.mediaDevices ?? {}))) document.querySelector<HTMLElement>('[data-source=tab]')!.hidden = true;
+
+/** The button that is on shows how loud it is, so that one can see whether anything is heard. */
+const meter = (dt: number): void => {
+  if (sound.source === 'none') return;
+  document.body.style.setProperty('--loud', ears.loud.toFixed(3));
+  since = ears.loud > 0.04 ? 0 : since + dt;
+  if (since > 6 && !warned) {
+    warned = true;
+    if (sound.source === 'voice') tell('I hear nothing. Is this the right microphone, and is it switched on?');
+    if (sound.source === 'youtube') tell('No sound from the video yet. Press play on it, and check that it is not muted.');
+  }
+};
 
 let pressed: [number, number] = [0, 0];
 gl.domElement.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
@@ -659,4 +654,4 @@ gl.domElement.addEventListener('pointerup', (e) => {
 });
 
 // For checking from the outside: what is heard, who does what, and a way to jump in the music.
-Object.assign(window, { sandbox: { ears, flock, sound, camera, orbit, live, setQuality: (q: number) => { quality = q; resize(); }, hold: () => { touched = 1e9; } } });
+Object.assign(window, { sandbox: { ears, flock, sound, camera, orbit, setQuality: (q: number) => { quality = q; resize(); }, hold: () => { touched = 1e9; } } });

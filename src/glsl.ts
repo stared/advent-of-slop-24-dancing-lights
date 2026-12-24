@@ -1,4 +1,5 @@
-import { BULBS, LX, LZ, RIM } from './place';
+import { LAMPS, LX, LZ, RIM } from './place';
+import { NODES, WORMS } from './worms';
 
 export const noiseGLSL = /* glsl */ `
 float hash1(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -8,9 +9,9 @@ float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
 float fbm(vec2 p){ float s=0.,a=.5; for(int i=0;i<4;i++){ s+=a*vnoise(p); p=mat2(1.6,1.2,-1.2,1.6)*p+3.1; a*=.5; } return s; }
 `;
 
-/** Light, shared by everything: the bulbs one by one, a lamp in a window far on the left, and a blue winter sky. */
+/** Light, shared by everything: the lamps the worms wear one by one, a lamp in a window far on the left, and a blue winter sky. */
 export const lightGLSL = /* glsl */ `
-#define NB ${BULBS}
+#define NB ${LAMPS}
 uniform vec3 uBP[NB];
 uniform vec3 uBC[NB];
 uniform sampler2D uPack, uTop, uVis;
@@ -26,13 +27,13 @@ float blockers(vec2 xz){ vec2 uv=boxUV(xz); if(inside(uv)<.5) return -9.;
 
 // The window is low, so a dune throws a long shadow; its edge gets softer the farther it falls.
 float keyShadow(vec3 p, float dither){
-  float s=1., t=.05+.05*dither;
-  for(int i=0;i<26;i++){
+  float s=1., t=.035+.012*dither;
+  for(int i=0;i<33;i++){
     vec3 q=p+uKeyDir*t;
     if(q.y>4.) break;
     s=min(s,.5+(q.y-blockers(q.xz))/(t*.13+.012));
     if(s<0.) break;
-    t*=1.21;
+    t*=1.16;
   }
   // The boards.
   vec2 e=(sign(uKeyDir.xz)*BOX*.5-p.xz)/uKeyDir.xz;
@@ -58,7 +59,9 @@ vec3 bulbLight(vec3 p, vec3 n, vec3 v, vec3 albedo, float rough, float wrap, boo
   for(int i=0;i<NB;i++){
     int k=i&3;
     if(seen && k==0){ int t=i>>2; vis=textureLod(uVis,(uv+vec2(t&3,t>>2))/vec2(4.,3.),0.); }
-    vec3 d=uBP[i]-p; float r2=dot(d,d); vec3 l=d*inversesqrt(r2);
+    vec3 d=uBP[i]-p; float r2=dot(d,d);
+    if(max(uBC[i].r,max(uBC[i].g,uBC[i].b))<.0015*r2+1e-5) continue; // buried, or too far to matter
+    vec3 l=d*inversesqrt(r2);
     float nl=max((dot(n,l)+wrap)/(1.+wrap),0.);
     float a=vis[k]/(r2+.03);
     dif+=uBC[i]*(a*nl);
@@ -108,6 +111,9 @@ void main(){
   flow+=.10*(slide(H(c+ivec2(1,0))-h,T)+slide(H(c-ivec2(1,0))-h,T)+slide(H(c+ivec2(0,1))-h,T)+slide(H(c-ivec2(0,1))-h,T));
   flow+=.06*(slide(H(c+ivec2(1,1))-h,D)+slide(H(c-ivec2(1,1))-h,D)+slide(H(c+ivec2(1,-1))-h,D)+slide(H(c+ivec2(-1,1))-h,D));
   s.r+=flow;
+  // Where it moves, it also evens out.
+  float even=H(c+ivec2(1,0))+H(c-ivec2(1,0))+H(c+ivec2(0,1))+H(c-ivec2(0,1))-4.*h;
+  s.r+=even*(.01+.09*smoothstep(0.,2e-4,abs(flow)+abs(even)*.02));
   if(uFirst>.5){
     vec4 f=textureLod(uForce,vUv,0.);
     s.r=max(s.r,mix(s.r,f.r,1.-exp(-uDt*14.)));
@@ -139,14 +145,14 @@ void main(){ vec4 s=texture(uState,vUv); gl_FragColor=vec4(s.r+texture(uBase,vUv
 /** For every place on the sand and every bulb: does one see the other? Four bulbs per tile, twelve tiles. */
 export const visFrag = /* glsl */ `
 precision highp float;
-uniform sampler2D uPack, uTop; uniform vec3 uBP[${BULBS}]; varying vec2 vUv;
+uniform sampler2D uPack; uniform vec3 uBP[${LAMPS}]; varying vec2 vUv;
 const vec2 BOX=vec2(${LX}.,${LZ}.);
 float see(vec3 p, vec3 b, float j){
   vec3 d=b-p; float s=1.;
   for(int i=0;i<13;i++){
     float t=(float(i)+.35+.5*j)/13.; t=t*t*.35+t*.62;
     vec3 q=p+d*t; vec2 uv=q.xz/BOX+.5;
-    float h=max(textureLod(uPack,uv,0.).r,textureLod(uTop,uv,0.).r);
+    float h=textureLod(uPack,uv,0.).r;
     if(abs(uv.x-.5)>.5||abs(uv.y-.5)>.5) h=${RIM.toFixed(3)};
     s=min(s,.6+(q.y-h)/(.012+.10*t*(1.-t)*length(d)));
   }
@@ -168,7 +174,7 @@ void main(){ vec2 uv=position.xy+.5; float h=textureLod(uPack,clamp(uv,vec2(.002
 export const groundFrag = /* glsl */ `
 precision highp float;
 ${noiseGLSL}${lightGLSL}
-uniform sampler2D uRipple; uniform vec3 uSpice; uniform float uSpark, uShake;
+uniform sampler2D uRipple; uniform vec3 uSpice; uniform float uSpark, uShake; uniform vec4 uUnder[NB];
 varying vec3 vP;
 void main(){
   vec3 p=vP; vec2 uv=boxUV(p.xz); vec3 v=normalize(cameraPosition-p); float far=length(cameraPosition-p);
@@ -220,59 +226,80 @@ void main(){
   float big=.12+.45*vnoise(p.xz*1.7+uTime*vec2(.35,.2))*(.5+.5*vnoise(p.xz*4.-uTime*.3));
   float grain=mix(.22,step(.80-.25*uSpark,h.y)*(.35+2.8*tw),fine);
   col+=uSpice*sp*sp*(grain*(.25+2.6*big)+.10*big)*(1.-cover);
+  // Lights under the sand: thin sand lets them through, grain by grain.
+  vec3 under=vec3(0.);
+  for(int i=0;i<NB;i++){ vec2 d=p.xz-uBP[i].xz; float e2=dot(d,d)*uUnder[i].w; if(e2<7.) under+=uUnder[i].rgb*exp(-e2); }
+  col+=under*vec3(1.,.72,.5)*(.55+.9*tone*h.x*fine+.45*(1.-fine))*(.7+.6*vnoise(p.xz*9.))*(1.-.4*cover);
   gl_FragColor=vec4(col,1.);
 }`;
 
 // ---------------------------------------------------------------- worms
 
+/** Where the skin is: shared by the skin itself and by the string of lights wound around it. */
+const bodyGLSL = /* glsl */ `
+uniform sampler2D uSpine, uFrame, uHist; uniform vec4 uWorm[${WORMS}]; // length radius open level
+uniform float uTime, uSince;
+const float SPAN=${(NODES - 1).toFixed(1)};
+vec3 at(int n,int w){ return texelFetch(uSpine,ivec2(clamp(n,0,${NODES - 1}),w),0).xyz; }
+void spine(float a, float L, int w, out vec3 c, out vec3 T, out vec3 N, out vec3 B){
+  float f=max(a/L*SPAN,-6.); int i=int(floor(clamp(f,0.,SPAN-1.))); float u=f-float(i), s=clamp(u,0.,1.);
+  vec3 p0=at(i-1,w),p1=at(i,w),p2=at(i+1,w),p3=at(i+2,w);
+  c=.5*(2.*p1+(p2-p0)*s+(2.*p0-5.*p1+4.*p2-p3)*s*s+(3.*p1-p0-3.*p2+p3)*s*s*s);
+  vec3 d=.5*((p2-p0)+2.*(2.*p0-5.*p1+4.*p2-p3)*s+3.*(3.*p1-p0-3.*p2+p3)*s*s);
+  T=-normalize(d+vec3(0.,-1e-6,0.)); if(u<0.) c+=T*(-f/SPAN*L);
+  N=mix(texelFetch(uFrame,ivec2(i,w),0).xyz,texelFetch(uFrame,ivec2(i+1,w),0).xyz,s);
+  N=normalize(N-T*dot(N,T)); B=cross(T,N);
+}
+float girth(float a, float R, float L, float open){
+  float q=a/L, tail=sqrt(clamp((1.-q)*1.9,0.,1.)); tail=min(mix(tail,1.,smoothstep(.45,.1,q)),1.);
+  return R*tail*(1.+.05*open*smoothstep(3.,0.,a/R));
+}
+// What the worm heard a moment ago is now that much farther down its back.
+float heard(float a, float L, int w){ return texture(uHist,vec2((a/L*44.+uSince+.5)/64.,(float(w)+.5)/${WORMS}.)).r; }
+`;
+/** The string: one bulb every so often, on a spiral. Lengths in radii. */
+const stringGLSL = /* glsl */ `
+const float STEP=.62, FIRST=1.25, TURN=1.05;
+vec3 tint(vec3 c, float k){ float h=fract(k*.618); return h<.25?mix(c,vec3(1.,.60,.28),.7):c; }
+`;
+
+
 export const wormVert = (top: boolean): string => /* glsl */ `
 precision highp float; precision highp int;
 attribute vec4 aSkin; // along, angle, kind (0 skin, 1 tooth), extra
 attribute float aWorm;
-uniform sampler2D uSpine, uFrame; uniform vec4 uWorm[15]; // length radius open level
-uniform float uTime;
 varying vec3 vP, vN, vT; varying vec4 vS; varying vec4 vW;
-${noiseGLSL}
-vec3 at(int n,int w){ return texelFetch(uSpine,ivec2(clamp(n,0,63),w),0).xyz; }
+${noiseGLSL}${bodyGLSL}
 void main(){
   int w=int(aWorm+.5); vec4 W=uWorm[w]; float L=W.x,R=W.y,open=W.z,lev=W.w;
-  float a, r, dr=0., kind=aSkin.z, th=aSkin.y, m=R*mix(.10,.92,open), inn=0.;
+  float a, r, dr=0., kind=aSkin.z, th=aSkin.y, m=R*mix(.16,.97,open), inn=0.;
   if(kind<.5){
     float t=aSkin.x;
     if(t<.8){
       float q=1.-t/.8; a=L*pow(q,1.45);
-      float tail=sqrt(clamp((1.-a/L)*1.9,0.,1.)); tail=mix(tail,1.,smoothstep(.45,.1,a/L)); tail=min(tail,1.);
       float nose=clamp(a/(R*1.9),0.,1.); float lip=sqrt(1.-(1.-nose)*(1.-nose));
-      r=mix(m,R*tail*(1.+.05*open*smoothstep(3.,0.,a/R)),lip);
+      r=mix(m,girth(a,R,L,open),lip);
       dr=nose<1.?(R-m)*(1.-nose)/max(lip,.12)/(R*1.9):-.02;
       // Rings, and a swallow that runs down the body with the sound.
       float x=a/(R*.52); float f=fract(x);
-      r*=1.+.045*(smoothstep(0.,.2,f)*smoothstep(1.,.75,f)-.6)*lip+.07*lev*sin(a/R*1.1-uTime*7.)*lip;
+      r*=1.+.045*(smoothstep(0.,.2,f)*smoothstep(1.,.75,f)-.6)*lip+.05*lip*(heard(a,L,w)-.3)*smoothstep(0.,.2,lev);
     } else {
       float k=(t-.8)/.2; a=k*k*R*3.2; r=m*sqrt(max(0.,1.-pow(k,3.)))*(1.-.12*k); dr=-.9; inn=.08+k;
     }
     // Three lips.
-    float edge=exp(-a/(R*.55)); a-=edge*R*(.24*open*cos(3.*th)); r*=1.+edge*open*.17*cos(3.*th);
+    float edge=exp(-a/(R*.55)); a-=edge*R*((.10+.22*open)*cos(3.*th)); r*=1.+edge*(.10+.12*open)*cos(3.*th);
   } else {
     float row=aSkin.x, tau=aSkin.w;
     float a0=(.06+row*1.5)*R; float len=(.34+.2*hash1(vec2(th*7.,row)))*mix(.5,1.,open);
     a=a0-tau*len*R*.75*(1.-row*.5); r=m*(.97-.10*row)-tau*tau*len*m*.82;
     inn=2.+tau;
   }
-  float f=a/L*63.; f=max(f,-6.); int i=int(floor(clamp(f,0.,62.))); float u=f-float(i);
-  vec3 p0=at(i-1,w),p1=at(i,w),p2=at(i+1,w),p3=at(i+2,w);
-  float s=clamp(u,0.,1.);
-  vec3 c=.5*(2.*p1+(p2-p0)*s+(2.*p0-5.*p1+4.*p2-p3)*s*s+(3.*p1-p0-3.*p2+p3)*s*s*s);
-  vec3 d=.5*((p2-p0)+2.*(2.*p0-5.*p1+4.*p2-p3)*s+3.*(3.*p1-p0-3.*p2+p3)*s*s);
-  vec3 T=-normalize(d+vec3(0.,-1e-6,0.));
-  if(u<0.) c+=T*(-f/63.*L);
-  vec3 N=mix(texelFetch(uFrame,ivec2(i,w),0).xyz,texelFetch(uFrame,ivec2(i+1,w),0).xyz,s);
-  N=normalize(N-T*dot(N,T)); vec3 B=cross(T,N);
+  vec3 c,T,N,B; spine(a,L,w,c,T,N,B);
   vec3 rad=cos(th)*N+sin(th)*B;
   vP=c+rad*r;
   vN=inn>0.?normalize(-rad+T*.35):normalize(rad+T*dr);
   if(kind>.5){ vec3 sd=cross(T,rad); float wd=R*.030*(1.-aSkin.w*.92); vP+=sd*wd*sign(position.x); vN=normalize(-rad*.6+T*.5+sd*position.x*.6); }
-  vT=T; vS=vec4(a/R,th,inn,R); vW=vec4(lev,open,aWorm,a/L);
+  vT=T; vS=vec4(a/R,th,inn,R); vW=vec4(lev,open,aWorm,a);
   ${top ? `gl_Position=vec4(vP.x/${LX / 2}.,vP.z/${LZ / 2}.,-vP.y*.1,1.);` : 'gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);'}
 }`;
 export const wormTopFrag = /* glsl */ `varying vec3 vP; void main(){ gl_FragColor=vec4(vP.y,0.,0.,1.); }`;
@@ -280,7 +307,7 @@ export const wormTopFrag = /* glsl */ `varying vec3 vP; void main(){ gl_FragColo
 export const wormFrag = /* glsl */ `
 precision highp float;
 ${noiseGLSL}${lightGLSL}
-uniform vec3 uSpice;
+uniform vec3 uSpice, uDye[${WORMS}]; ${bodyGLSL.replace('uniform float uTime, uSince;', 'uniform float uSince;')}${stringGLSL}
 varying vec3 vP, vN, vT; varying vec4 vS; varying vec4 vW;
 // Noise that closes around the body: n cells to a turn.
 float pn(float x, float turn, float n){ float y=turn*n; vec2 i=vec2(floor(x),floor(y)), f=vec2(x,y)-i; f=f*f*(3.-2.*f);
@@ -320,6 +347,12 @@ void main(){
     float key=keyShadow(vP+n*.05*R+vec3(0.,.02,0.),j)*max(dot(n,uKeyDir),0.);
     col=alb*(uSky*(.55+.45*n.y)*ao+uKeyCol*key*mix(1.,ao,.5)+uGlowSum*(.045+.05*max(-n.y,0.))*ao*vec3(1.,.72,.5));
     col+=bulbLight(vP,n,v,alb,mix(.52,.85,dust),.05,false)*ao;
+    // Its own lights on its own hide.
+    float k0=floor((vS.x-FIRST)/STEP+.5); int me=int(vW.z+.5); float L=uWorm[me].x; vec3 own=vec3(0.);
+    for(int i=-3;i<=3;i++){ float k=k0+float(i), at_=FIRST+k*STEP; if(k<0.||at_*R>L*.8) continue;
+      float dt=mod(vS.y-k*TURN+3.14159,6.28318)-3.14159; vec2 d=vec2(vS.x-at_,dt); float d2=dot(d,d)+.045;
+      own+=tint(uDye[me],k)*heard(at_*R,L,me)*(.045/d2)*exp(-d2*.55); }
+    col+=alb*own*7.*(.35+.65*clamp(1.-low*.7,0.,1.));
     float rim=pow(1.-max(dot(n,v),0.),4.); col+=rim*uSky*.5*ao;
   } else {
     // Inside: baleen, and the light of the spice it has been eating.
@@ -392,35 +425,34 @@ void main(){
 }`;
 
 export const bulbVert = /* glsl */ `
-attribute vec3 aAt, aDown; attribute float aI; uniform vec3 uLive[${BULBS}]; uniform vec3 uBP[${BULBS}]; uniform vec3 uPaint[${BULBS}];
-varying vec3 vP, vN, vLive, vPaint; varying float vY;
-void main(){ int i=int(aI+.5); vec3 y=-normalize(aDown), x=normalize(cross(y,abs(y.x)<.8?vec3(1,0,0):vec3(0,0,1))), z=cross(x,y);
-  mat3 m=mat3(x,y,z); vY=position.y; vP=uBP[i]+m*position*1.0; vN=m*normal; vLive=uLive[i]; vPaint=uPaint[i];
+precision highp float; precision highp int; attribute vec2 aWho; uniform vec3 uDye[${WORMS}];
+${bodyGLSL}${stringGLSL} varying vec3 vP, vN, vLive, vPaint; varying float vY;
+void main(){ int w=int(aWho.x+.5); vec4 W=uWorm[w]; float R=W.y, a=(FIRST+aWho.y*STEP)*R, th=aWho.y*TURN;
+  vec3 c,T,N,B; spine(a,W.x,w,c,T,N,B); vec3 rad=cos(th)*N+sin(th)*B, sd=cross(T,rad);
+  float size=.030+.055*R; vec3 y=normalize(rad+T*.55*(fract(aWho.y*.37)-.5)), x=normalize(cross(y,sd)); mat3 m=mat3(x,y,cross(x,y));
+  vY=position.y; vP=c+rad*(girth(a,R,W.x,W.z)*1.01)+m*position*size; vN=m*normal;
+  vPaint=tint(uDye[w],aWho.y); vLive=vPaint*heard(a,W.x,w);
   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 export const bulbFrag = /* glsl */ `
 precision highp float; ${skyGLSL}
 varying vec3 vP, vN, vLive, vPaint; varying float vY; uniform vec3 uKeyDir, uKeyCol, uSky;
 void main(){ vec3 n=normalize(vN), v=normalize(cameraPosition-vP); float nv=max(dot(n,v),0.);
-  float f=.04+.96*pow(1.-nv,5.); vec3 r=reflect(-v,n);
-  vec3 col;
-  if(vY>.045){ col=vec3(.012,.03,.018)*(uSky*2.+uKeyCol*max(dot(n,uKeyDir),0.))+vLive*.04; }
-  else { float core=pow(nv,2.2)*exp(-pow((vY+.045)/.075,2.));
-    col=vPaint*(uSky*.35+uKeyCol*.12*max(dot(n,uKeyDir)+.3,0.));
-    col+=vLive*(.55+3.2*core)+vec3(dot(vLive,vec3(.33)))*core*core*2.2; }
-  col+=night(r,2.)*f*4.+uKeyCol*pow(max(dot(r,uKeyDir),0.),180.)*6.;
+  float f=.04+.96*pow(1.-nv,5.); vec3 r=reflect(-v,n), col;
+  if(vY<.35) col=vec3(.012,.03,.018)*(uSky*2.+uKeyCol*max(dot(n,uKeyDir),0.))+vLive*.15;
+  else { float core=pow(nv,1.6); col=vPaint*(uSky*.5+uKeyCol*.12*max(dot(n,uKeyDir)+.3,0.)); col+=vLive*(.8+1.5*core)+vec3(dot(vLive,vec3(.33)))*core*core*.8; }
+  col+=night(r,2.)*f*4.+uKeyCol*pow(max(dot(r,uKeyDir),0.),120.)*3.;
   gl_FragColor=vec4(col,1.); }`;
 
+export const wireVert = /* glsl */ `
+precision highp float; precision highp int; attribute float aWorm; ${bodyGLSL}${stringGLSL} varying vec3 vP, vN;
+void main(){ int w=int(aWorm+.5); vec4 W=uWorm[w]; float R=W.y, last=W.x*.8/R; float x=min(FIRST+position.x*STEP,last), k=(x-FIRST)/STEP;
+  float th=k*TURN, a=x*R; vec3 c,T,N,B; spine(a,W.x,w,c,T,N,B); vec3 rad=cos(th)*N+sin(th)*B, sd=cross(T,rad);
+  vec3 go=normalize(T*-STEP+sd*TURN), side=cross(go,rad); vN=cos(position.y)*rad+sin(position.y)*side;
+  vP=c+rad*(girth(a,R,W.x,W.z)*1.005+.004)+vN*(.0035+.012*R); gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); }`;
 export const wireFrag = /* glsl */ `
 precision highp float; ${lightGLSL}
 varying vec3 vP, vN; void main(){ vec3 n=normalize(vN), v=normalize(cameraPosition-vP); vec3 a=vec3(.018,.035,.022);
   gl_FragColor=vec4(a*(uSky+uKeyCol*max(dot(n,uKeyDir),0.))+bulbLight(vP,n,v,a,.4,0.,false)*.6,1.); }`;
-
-export const haloVert = /* glsl */ `
-attribute float aI; uniform vec3 uBP[${BULBS}]; uniform vec3 uLive[${BULBS}]; varying vec2 vQ; varying vec3 vC;
-void main(){ int i=int(aI+.5); vC=uLive[i]; vQ=position.xy*2.;
-  vec4 p=viewMatrix*vec4(uBP[i],1.); p.xy+=position.xy*3.4; p.z+=.25; gl_Position=projectionMatrix*p; }`;
-export const haloFrag = /* glsl */ `varying vec2 vQ; varying vec3 vC;
-void main(){ float d=length(vQ); float g=(1./(d*14.+.35)-.069)*smoothstep(1.,.5,d); gl_FragColor=vec4(vC*max(g,0.)*.05,1.); }`;
 
 export const farVert = /* glsl */ `attribute vec4 aFar; uniform float uTime, uPx, uLoud; varying vec3 vC;
 void main(){ vec4 p=projectionMatrix*viewMatrix*vec4(position,1.); gl_Position=p; gl_PointSize=uPx*(26.+aFar.w*22.)*.5;

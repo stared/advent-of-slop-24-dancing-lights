@@ -4,10 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dancing lights: sandworms in a sandbox</title>
-    <meta name="description" content="A sandbox in the snow, Christmas lights, and miniature sandworms that dance to your voice or your music. Hum low for the old ones. Day 24 of Advent of AI Slop." />
+    <meta name="description" content="Miniature sandworms in Christmas lights, in a sandbox in the snow. Sing to them, or paste a YouTube link: the louder, the higher they rise. Day 24 of Advent of AI Slop." />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Dancing lights: sandworms in a sandbox" />
-    <meta property="og:description" content="A sandbox in the snow, Christmas lights, and miniature sandworms that dance to your voice or your music. Hum low for the old ones. Day 24 of Advent of AI Slop." />
+    <meta property="og:description" content="Miniature sandworms in Christmas lights, in a sandbox in the snow. Sing to them, or paste a YouTube link: the louder, the higher they rise. Day 24 of Advent of AI Slop." />
     <meta property="og:url" content="%VITE_SITE_URL%/" />
     <meta property="og:image" content="%VITE_SITE_URL%/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -22,10 +22,15 @@
     <section id="play" aria-label="Sound">
       <p id="say" aria-live="polite">They sleep until they hear something.</p>
       <div>
-        <button type="button" data-source="voice" aria-pressed="false">Sing to them</button>
+        <button type="button" data-source="voice" aria-pressed="false">Sing</button>
+        <form id="link">
+          <input type="text" inputmode="url" aria-label="Link to a YouTube video" placeholder="or paste a YouTube link" autocomplete="off" spellcheck="false" />
+          <button type="submit" data-source="youtube" aria-pressed="false">Play</button>
+        </form>
+      </div>
+      <div class="also">
         <button type="button" data-source="score" aria-pressed="false">Play the carol</button>
-        <button type="button" data-source="file" aria-pressed="false">Your music</button>
-        <button type="button" data-source="tab" aria-pressed="false">Another tab</button>
+        <button type="button" data-source="file" aria-pressed="false">Open a file</button>
       </div>
       <input id="file" type="file" accept="audio/*,video/*" hidden />
     </section>

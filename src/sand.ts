@@ -114,7 +114,7 @@ export class Sand {
   update(dt: number, time: number, ears: Ears, flock: Flock): void {
     const at = this.at.array as Float32Array, what = this.what.array as Float32Array;
     flock.worms.forEach((w, k) => {
-      const still_ = w.state === 'dance' || w.state === 'swallow';
+      const still_ = w.state === 'swallow';
       for (let s = 0; s < STAMPS; s++) {
         const n = Math.round((s / (STAMPS - 1)) * (NODES - 1)), o = (k * STAMPS + s) * 4;
         const x = w.nodes[n * 3]!, y = w.nodes[n * 3 + 1]!, z = w.nodes[n * 3 + 2]!;

@@ -4,30 +4,29 @@ Day 24 of [Advent of AI Slop](https://advent-of-slop.quesma.com/day/24/), Decemb
 
 **[Open it](https://stared.github.io/advent-of-slop-24-dancing-lights/)**, with sound.
 
-A sandbox in the snow, Christmas lights, and fifteen miniature sandworms. They sleep until they hear something: your
-voice, the built-in carol, a file of yours, or another tab. Sound is measured in the browser and goes nowhere else.
+A sandbox in the snow, and fourteen miniature sandworms wearing Christmas lights. They sleep until they hear something.
+Sing to them, paste a YouTube link, play the built-in carol or open a file. Sound is measured in the browser, not
+recorded or sent anywhere.
 
-| What it hears | What happens |
-| --- | --- |
-| A note | Worms tuned near it come up; the longer the worm, the lower its notes. A higher note makes them stand taller |
-| A held note | The dunes slowly arrange into its Chladni figure |
-| "Aaa" or "ooo" | Mouths open or close |
-| Drums and claps | Leaps, jumping sand |
-| A steady beat | They sway together; without one, each to itself |
-| "Shhh" | Everyone goes under, and dust blows off the crests |
-| Silence | Now and then one turns over in its sleep, and snow settles on the sand |
+One rule: **the louder a worm's own notes, the more of it comes out of the sand**. A glow deep down, a wake, a back, then
+arches rolling through the dunes, with no steps in between. Low notes belong to the big worms on the left, high ones to
+the small on the right. Their lights show the sound at once, and it runs down each body from head to tail.
 
-The string in the air is frequency, low on the left. The string in the sand is time: loudness runs along it. Spice comes
-up where a worm has been, and glows amber, white gold, or blue for a whistle. Click the sand to plant a thumper. Drag to
-look around.
+Also: a held note slowly arranges the sand into its Chladni figure, "shhh" sends everyone under, spice comes up where a
+worm has been, and in silence one turns over in its sleep now and then. Click the sand to plant a thumper. Drag to look
+around.
+
+A page may not look into a YouTube player, so it asks to share its own tab, with audio. That works in Chrome and Edge on
+a computer. Elsewhere the worms listen to the loudspeakers through the microphone.
 
 ## How it works
 
 Two windowed Fourier transforms (Hann) run side by side: 85 ms to tell notes apart, 21 ms to tell when they begin. Pitch
-comes from autocorrelation, vowels from the balance around the first formant, tempo from the rhythm of onsets.
+comes from autocorrelation. Loudness is measured against the loudest of the last while, each worm's against its own.
 
 The sand is a 768 by 512 height field simulated on the graphics card. It is pushed, slides at its angle of repose, and
-keeps the tracks. All 48 bulbs light the scene, each with its own shadows on the dunes. Three.js and WebGL2.
+keeps the tracks. The strings of lights light the scene through 48 moving lamps, each with its own
+shadows on the dunes, or a glow through the sand when buried. Three.js and WebGL2.
 
 ## Sources
 
@@ -40,8 +39,9 @@ keeps the tracks. All 48 bulbs light the scene, each with its own shadows on the
 
 ## How it was made
 
-Claude Opus 5.6 in Claude Code, from one short prompt. About 120 thousand tokens written, 180 thousand read, and
-3 million read again from cache. Checked in Chromium on a Mac with a synthetic voice, not yet with a real one, nor on a
+Claude Opus 5.6 in Claude Code, from a short prompt and one round of criticism, which moved the lights from
+poles onto the worms and got the worms to swim instead of stand. About 160 thousand tokens written, 270 thousand
+read, and 7 million read again from cache. Checked in Chromium on a Mac with a synthetic voice, not yet with a real one, nor on a
 real phone.
 
 ```sh
